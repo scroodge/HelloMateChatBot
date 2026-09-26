@@ -15,11 +15,21 @@ privacy defaults in `AGENTS.md`.
 ## Decision
 
 - Add optional assistant-specific settings: `ASSISTANT_LLM_PROVIDER`,
-  `ASSISTANT_LLM_BASE_URL`, `ASSISTANT_LLM_MODEL`, `ASSISTANT_LLM_API_KEY`,
-  optional `ASSISTANT_LLM_FALLBACK_*`. Empty values inherit the global settings.
+  `ASSISTANT_LLM_BASE_URL`, `ASSISTANT_LLM_MODEL`, `ASSISTANT_LLM_API_KEY`, optional
+  `ASSISTANT_LLM_MAX_TOKENS` and `ASSISTANT_LLM_FALLBACK_*`. Inheritance is **group-wise**:
+  none of provider/base URL/model/key set → the global group is used unchanged; any set →
+  the group is explicit, provider and model are required (configuration error otherwise), so
+  an `anthropic` provider can never inherit an Ollama URL or model. The global fallback is
+  **not** inherited by the assistant (it could be a cloud provider chosen for contacts).
 - Contact pipelines keep using the global settings; their default stays local.
 - Providers: `ollama`, `openai` (also OpenRouter and other OpenAI-compatible services via
-  `*_BASE_URL`), and a new `anthropic` provider for direct Claude API.
+  `*_BASE_URL`; the provider posts to `{base_url}/v1/chat/completions`, so OpenRouter's base
+  URL is `https://openrouter.ai/api`), and a new `anthropic` provider for direct Claude API,
+  **allowed only for the assistant pillar** (embeddings and transcription have no Anthropic
+  path). Today `LLM_PROVIDER` is not validated (any value other than `openai` means Ollama):
+  add validation `ollama|openai` for the global setting and `ollama|openai|anthropic` for the
+  assistant. The contact-specific stop sequences in the providers become a constructor
+  parameter (unchanged default for contacts, none for the assistant).
 - API keys live only in environment variables, never in the database or Mini App.
 - Embeddings stay on the global embedding model unless a separate assistant embedding
   model is configured; changing an embedding model invalidates its index (re-embed).

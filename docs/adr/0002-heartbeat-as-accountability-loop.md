@@ -21,10 +21,11 @@ autonomous thinking later.
    An LLM may be used only to word a notification or produce an optional daily summary.
 4. Decisions are lists of **typed Actions** (`NotifyOwner`, `CreateTask`, `UpdateTask`,
    `NoOp`, later tool calls). All actions go through one `ActionExecutor` that enforces
-   autonomy level, quiet hours, caps and writes the action log with a rationale.
-5. Autonomy level is a setting: `0` rules only (default), `1` LLM proposes and the owner
-   confirms with a button, `2` LLM may execute low-risk action types on its own.
-   Levels 1–2 are not built in the first release; the setting and seam exist.
+   pauses, quiet hours, caps and leases and writes the action log with a rationale.
+5. Autonomy levels are defined but not built yet: `0` rules only (default), `1` LLM proposes
+   and the owner confirms with a button, `2` LLM may execute low-risk action types on its
+   own. The setting and the risk-class policy are introduced in Phase 4 with the Consent Gate
+   and first used by WI-5.2; the seam (`Decider`, typed actions, one executor) exists from M1.
 6. Guardrails apply at every level: owner-only recipient, quiet hours, daily notification
    cap, per-task attempt cap, storm protection after downtime (collapse into a digest),
    backoff when notifications are ignored, automatic pause after repeated ignores and a
@@ -33,15 +34,17 @@ autonomous thinking later.
 7. Delivery is **at-least-once**: a lease is taken before sending, attempts are counted
    only after a confirmed send, and a failed send is retried with backoff. A rare duplicate
    is acceptable; a silently lost reminder is not.
-8. First release scope: typed actions, one executor and the log exist; autonomy levels and
-   risk classes are introduced with the Consent Gate in Phase 4, when they have a use.
+8. First release scope: typed actions, one executor and the log exist; the autonomy setting
+   and risk classes arrive with the Consent Gate in Phase 4, when they have a use. The
+   authoritative task state machine (lease, confirmation, failure handling, deferral, digest)
+   is in `docs/assistant/ARCHITECTURE.md` section 5.2.
 
 ## Consequences
 
 - Ticks cost no tokens by default and behave predictably on local models.
 - Moving to LLM-assisted deciding means adding a `Decider` implementation and enabling
   level 1; executor, log and UI stay unchanged.
-- Every decision is recorded (context digest, chosen actions, rationale), which later
+- Every executed, deferred, suppressed or failed action is recorded (action, rationale, outcome), which later
   supplies data to evaluate an LLM decider offline before it may act.
 - The database is the source of truth. A short lease on `next_check_at` prevents parallel
   ticks or a second bot instance from sending simultaneously; confirmation of the send, not

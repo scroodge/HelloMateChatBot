@@ -1,0 +1,85 @@
+# Date and time parsing: reference cases
+
+Status: test specification for WI-3.2 (implementation) and WI-1.6 (eval set), 2026-09-26.
+Decision and rationale: [ADR 0004](../adr/0004-date-parsing.md). All cases are synthetic.
+
+Fixed clock for every case: **Saturday 2026-09-26 14:00** local time, owner timezone
+`Europe/Minsk` (UTC+3, no DST). Expected values are local; storage converts to UTC
+(`YYYY-MM-DDTHH:MM:SS+00:00`). DST behavior must additionally be tested with an injected
+zone that has DST (for example `Europe/Berlin`), because Minsk has none.
+
+## Defaults and ambiguity rules (own grammar; authoritative)
+
+| # | Rule |
+|---|---|
+| R1 | "в N" / "at N" with N in 1–23 and no colon is an **hour**, never a day of month. Part-of-day words adjust it: вечера/дня/pm add 12 when N < 12; утра/am keep it. |
+| R2 | A time that has already passed today moves to tomorrow; the confirmation shows the day explicitly. |
+| R3 | Weekday: the first occurrence strictly after now (on Friday, "в пятницу" without a time means next Friday, with a time still ahead it means today). No time → default time. |
+| R4 | Date only (weekday, "3 октября", "послезавтра") → default time `assistant_default_time` = 09:00. A date already past this year rolls to next year; the confirmation shows the year. |
+| R5 | Parts of day without an hour: утром 09:00, днём 13:00, вечером 19:00 (also "tonight"); ночью → ask. |
+| R6 | Invalid hours/minutes (25:00, 9:75) → reject and ask. |
+| R7 | Unsupported or vague phrases ("в конце месяца", "после обеда") → ask, never guess. No time at all → ask "когда?" with a button "Без срока". |
+| R8 | Title = text with the trigger phrase and the recognized time expression removed; empty title → ask for a title. |
+| R9 | DST: a nonexistent local time (spring-forward gap) shifts forward; an ambiguous one (fall-back) uses the first occurrence. |
+| R10 | The owner always sees the resolved result, for example "пятница, 2 октября, 10:00", and must confirm before anything is stored. |
+
+## Single phrases
+
+`dateparser` column = what `dateparser` 1.4.3 returned on its own with `RELATIVE_BASE`,
+`PREFER_DATES_FROM=future` and `languages=["ru","en"]` (observed, for the record).
+
+| Phrase | Expected (local) | `dateparser` alone |
+|---|---|---|
+| завтра в 9:30 | 2026-09-27 09:30 | ok |
+| сегодня в 18:00 | 2026-09-26 18:00 | ok |
+| через 2 часа | 2026-09-26 16:00 | ok |
+| через полчаса | 2026-09-26 14:30 | ok |
+| через 15 минут | 2026-09-26 14:15 | ok |
+| в пятницу | 2026-10-02 09:00 | 2026-10-02 00:00 (time not defaulted) |
+| в пятницу в 10 | 2026-10-02 10:00 | **wrong: 2026-09-10 00:00** |
+| послезавтра | 2026-09-28 09:00 | 2026-09-28 14:00 (base time kept) |
+| завтра вечером | 2026-09-27 19:00 | no result |
+| 18:00 | 2026-09-26 18:00 | ok |
+| в 18 | 2026-09-26 18:00 | **wrong: 2026-09-18** |
+| через неделю | 2026-10-03 14:00 | ok |
+| 1 октября в 12:00 | 2026-10-01 12:00 | ok |
+| 3 октября | 2026-10-03 09:00 | 2026-10-03 00:00 (time not defaulted) |
+| завтра в 9 утра | 2026-09-27 09:00 | no result |
+| в 9 вечера | 2026-09-26 21:00 | no result |
+| через 2 дня | 2026-09-28 14:00 | ok |
+| 20 сентября | 2027-09-20 09:00 | 2027-09-20 00:00 |
+| в 25:00 | reject, ask | none (ok) |
+| в конце месяца | ask | none |
+| после обеда | ask | none |
+| купить хлеб | no time → ask "когда?" | none (ok) |
+| tomorrow at 9:30 | 2026-09-27 09:30 | ok |
+| in 2 hours | 2026-09-26 16:00 | ok |
+| next friday | 2026-10-02 09:00 | no result |
+| friday 10am | 2026-10-02 10:00 | ok |
+| at 6pm | 2026-09-26 18:00 | ok |
+| in half an hour | 2026-09-26 14:30 | no result |
+| tonight | 2026-09-26 19:00 | no result |
+| day after tomorrow | 2026-09-28 09:00 | 2026-09-28 14:00 |
+| on oct 3 | 2026-10-03 09:00 | 2026-10-03 00:00 |
+
+## Full sentences (time + title)
+
+| Input | Expected time (local) | Expected title |
+|---|---|---|
+| позвонить маме завтра в 18:00 | 2026-09-27 18:00 | позвонить маме |
+| напомни через 2 часа выпить воду | 2026-09-26 16:00 | выпить воду |
+| в пятницу отправить отчёт | 2026-10-02 09:00 | отправить отчёт |
+| в 18 позвонить в банк | 2026-09-26 18:00 | позвонить в банк |
+| Позвонить в банк в 10:00 завтра | 2026-09-27 10:00 | Позвонить в банк |
+| remind me tomorrow at 9 to call Anna | 2026-09-27 09:00 | call Anna (`dateparser` alone returned 14:00) |
+| оплатить счёт 1 октября | 2026-10-01 09:00 | оплатить счёт |
+| встреча с Аней в среду в 15:30 | 2026-09-30 15:30 | встреча с Аней |
+| купить хлеб | none → ask | купить хлеб |
+
+## Additional rule-driven cases to add when implementing
+
+- Clock 19:00, "в 18" → tomorrow 18:00 with the day shown (R2).
+- Friday 10:00, "в пятницу" → next Friday 09:00; "в пятницу в 15" → today 15:00 (R3).
+- Clock 08:30, "в 9" → today 09:00; clock 21:00, "в 9" → tomorrow 09:00 (R1, R2).
+- Fallback guard: residue "1" or "18" without colon, month word or unit is rejected (ADR 0004).
+- Spring-forward and fall-back days with an injected DST zone (R9).

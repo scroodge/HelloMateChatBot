@@ -1,7 +1,7 @@
 # Personal assistant: implementation spec
 
-Status: proposal, 2026-09-26. Read [ARCHITECTURE.md](ARCHITECTURE.md) and ADRs
-`0001`–`0003` first. Each work item (WI) is sized for one PR and can become one GitHub
+Status: proposal, 2026-09-26. Read [ARCHITECTURE.md](ARCHITECTURE.md), ADRs
+`0001`–`0004` and [DATE_CASES.md](DATE_CASES.md) first. Each work item (WI) is sized for one PR and can become one GitHub
 issue (`docs/agents/issue-tracker.md`, label `ready-for-agent` once accepted).
 
 Common definition of done for every WI:
@@ -10,9 +10,10 @@ Common definition of done for every WI:
 - User-facing strings added to **both** `app/i18n/locales/ru.json` and `en.json`.
 - Schema change → Alembic revision chained to the current head (`99aabbccdde0` at the
   time of writing; re-check with `.venv/bin/python -m alembic heads`) + upgrade test
-  from the previous schema with representative rows; SQLite batch ops; portable SQL.
-- Tests: `.venv/bin/python -m pytest` (focused tests first); `.venv/bin/python -m ruff check .`
-  and `.venv/bin/python -m black --check .` on changed files.
+  from the previous schema with representative rows (recipe in ARCHITECTURE §9); SQLite
+  batch ops; portable SQL; `BigInteger` Telegram ids and the UTC text format of ARCHITECTURE §4.
+- Tests: `.venv/bin/python -m pytest` (focused tests first); `ruff check` and `black --check`
+  on the changed files, and on the whole tree before handoff (CI runs both on `.`).
 - Mini App edits: `node --check` on the extracted inline script; check the UI flow.
 - Synthetic fixtures only; placeholder ids like `100000001`; no secrets or real infra in the repo.
 - Contact-facing changes: Eval Lab gate (`docs/EVAL_LAB_AGENT_RUNBOOK.md`).
@@ -21,33 +22,53 @@ Progress is tracked in [BACKLOG.md](BACKLOG.md); borrowed designs and their evid
 in [BORROWED_SOLUTIONS.md](BORROWED_SOLUTIONS.md). Before starting a WI read the backlog
 and agentmemory; after any state change update both (rules in the backlog).
 
-Dependency order: P0 → P1 (WI-1.1 first) → P3 (WI-3.1 first). P2 and P1 are parallel.
-The first shippable milestone is **M1 (trimmed after the 2026-09-26 review)**: WI-0.1
-(short form), WI-0.2, WI-1.1, WI-3.1 … WI-3.5, WI-3.9 (voice dictation) and WI-3.11
-(backoff, pause): local model, reminders with reliable follow-up. M1 deliberately has no
-memory, no autonomy levels and no risk classes; those come when they have a user.
+Dependency order: the `Depends` column of BACKLOG.md is authoritative. WI-3.1 has no
+dependencies and can start at once; WI-1.1 needs WI-0.2; P1 and P2 run in parallel.
+The first shippable milestone is **M1 (trimmed after the 2026-09-26 review)**: WI-0.1a,
+WI-0.2, WI-1.1, WI-3.1 … WI-3.5, WI-3.11, WI-3.14, and WI-3.9 (voice) once transcription is
+verified: local model, reminders with reliable follow-up. M1 deliberately has no memory, no
+LLM extraction of tasks, no autonomy levels and no risk classes; those come when they have
+a user.
 
 ---
 
 ## Phase 0 — Baseline and docs
 
-### WI-0.1 Gap table
+### WI-0.1a Baseline facts for M1 (short form)
+Write `docs/assistant/BASELINE.md` sections A–E with file:line references, each verified in code:
+- A. Isolation audit: every query or statistic over `conversation_messages`,
+  `conversation_message_embeddings`, `events` and the admin roster that would include the
+  assistant's negative keys (already known: `memory.py` counts `distinct user_id`).
+- B. Time facts: timestamp formats per table; `effective_timezone` behavior and validation.
+- C. Routing facts: order of checks in `messages.py`, `voice.py`, `callbacks.py`; the exact
+  place for the task-trigger check (before assistant/contact routing, before
+  `record_user_message` in `voice.py`).
+- D. Database backend: **resolved on 2026-09-26 by a read-only check: production runs SQLite**
+  (no infrastructure details in the repo). Remaining: document the SQLite settings actually in
+  effect (journal mode, busy timeout) and decide whether `db.py` should set WAL and a busy
+  timeout explicitly on every connection; note the int4 implication for PostgreSQL.
+- E. Voice: whether the configured provider's transcription endpoint exists in the target
+  environment (Ollama `/api/transcribe` is unverified).
+Acceptance: A–E complete with references; open questions for the owner listed. No code change.
+
+### WI-0.1b Full gap table (M2, before WI-1.3)
 Read `memory_service`, `contact_facts_service`, `summary_service`, `recall_service`,
-`rag_service`, `assistant_service`, `background_worker`, `settings_service`, plus the
-existing assistant-like features: greeting rules/jobs, mood entries, `/remember` notes
-(rag documents), weather. Check how assistant rows are isolated (negative key) and which
-queries or statistics would leak them; propose structural isolation (ARCHITECTURE §2.7).
-For M1 only the provider/task-relevant parts are required (short form).
-Write `docs/assistant/BASELINE.md`: for each borrowed idea (write-time memory filter,
-similarity conflict resolution, permanent/transient facts, history search, re-embed
-command, diagnostics) mark **exists / partial / missing** with file references.
-Decide whether assistant memory reuses `documents`/`rag_service` or gets
-`assistant_memories`. Acceptance: table complete, decision recorded as ADR 0004.
+`rag_service`, and the assistant-like features (greeting rules/jobs, mood entries, `/remember`
+notes, weather). For each borrowed idea (write-time memory filter, similarity conflict
+resolution, permanent/transient facts, history search, re-embed command, diagnostics) mark
+**exists / partial / missing** with file references. Propose structural isolation of assistant
+rows (a dedicated scope column; statistics filtered to contacts) and add a work item for it.
+Decide whether assistant memory reuses `documents`/`rag_service` or gets `assistant_memories`.
+Acceptance: table complete, decisions recorded as ADR 0005 (ADR 0004 is date parsing).
 
 ### WI-0.2 Provider compatibility check
-Verify how `OpenAIProvider` builds request URLs from `LLM_BASE_URL` and confirm what
-value works for OpenRouter (and whether extra headers are needed). Record in BASELINE.md;
-add a provider test with a mocked HTTP transport. Acceptance: documented base URL and test.
+Already established by reading the code: `OpenAIProvider` posts to
+`{base_url}/v1/chat/completions`, so the OpenRouter base URL is `https://openrouter.ai/api`
+(confirm with a live call only with the owner's authorization). Remaining work: record this
+in BASELINE.md; add a provider test that mocks `httpx.AsyncClient` (`ResilientHttpClient` has
+no transport injection) and asserts URL and headers; confirm that the contact-specific stop
+sequences (`_STOP`) are not sent on assistant calls (see WI-1.1). Acceptance: documented base
+URL and a passing test.
 
 ### WI-0.3 Baseline runs
 Run the full test suite and the Eval Lab fixture run; record pre-existing failures.
@@ -71,15 +92,27 @@ for items scheduled in Phases 1–5, or the item is dropped.
 ## Phase 1 — Assistant foundation
 
 ### WI-1.1 Per-pillar provider settings (ADR 0003)
-- `Config`: optional `assistant_llm_*` (+ fallback); validation like the global ones; empty
-  inherits. `LLM_PROVIDER` allowed values extended with `anthropic`.
+- `Config`: optional `assistant_llm_*`. **Group-wise inheritance**: if none of
+  `ASSISTANT_LLM_PROVIDER/BASE_URL/MODEL/API_KEY` is set, the assistant uses the global group
+  unchanged; if any is set, the group is explicit and provider and model are required (a
+  config error otherwise) so an `anthropic` provider can never inherit an Ollama URL or model.
+  The global fallback is **not** inherited; the assistant has a fallback only through
+  `ASSISTANT_LLM_FALLBACK_*`. `ASSISTANT_LLM_MAX_TOKENS` is optional and inherits.
+- Validation: there is currently none for `LLM_PROVIDER` (any value other than `openai`
+  silently means Ollama). Add validation `ollama|openai` for the global setting and
+  `ollama|openai|anthropic` for `ASSISTANT_LLM_PROVIDER`. `anthropic` is assistant-only:
+  `EmbeddingService` and transcription have no Anthropic path.
 - `factory.py`: `build_llm_provider(config, pillar="contacts"|"assistant")`; new
   `anthropic_provider.py` (Messages API, system prompt separated, same resilience knobs).
+  Make the stop sequences a constructor parameter: unchanged default for contacts, none for the
+  assistant.
 - `app/main.py`: build a second `LLMService` for the assistant and inject it into
-  `AssistantService` only.
+  `AssistantService` only; close both providers on shutdown (the bot does not call `aclose()`
+  today).
 - `.env.example` documents the new variables (placeholders only).
 Acceptance: assistant on provider B while contacts stay on provider A (test asserts the
-contact service never calls B); empty settings inherit; secrets never logged.
+contact service never calls B); group-wise inheritance and the config-error case; no fallback
+inheritance; assistant calls carry no contact stop sequences; secrets never logged.
 Tests: `test_llm_providers.py` (+ new cases), config tests.
 
 ### WI-1.2 Assistant context compiler
@@ -90,7 +123,7 @@ version) so traces record it. `AssistantService.reply` uses it instead of inline
 Acceptance: existing assistant tests pass; snapshot tests for block ordering and budget.
 
 ### WI-1.3 Assistant memory (facts)
-Per ADR 0004 (from WI-0.1). Behavior:
+Per ADR 0005 (from WI-0.1b). Behavior:
 - Explicit "remember …" in assistant chat → `permanent`, source `user_confirmed`.
 - Auto-capture (setting, default **off** at first): write filter in three layers —
   rules (skip greetings/one-word/question-only), local LLM evaluator
@@ -126,7 +159,7 @@ window in a synthetic test; respects profile isolation.
 
 ### WI-1.5 Contact fact dedup/conflict (contact pillar, Eval-gated)
 Apply the WI-1.3 similarity and source-priority rules to `contact_facts_service` only if
-WI-0.1 shows the gap. Must preserve owner-approval invariants. Acceptance: Eval Lab gate
+WI-0.1b shows the gap. Must preserve owner-approval invariants. Acceptance: Eval Lab gate
 passes; no regression in `test_contact_facts_service.py`.
 
 ---
@@ -150,56 +183,87 @@ Acceptance: interrupted run resumes; dimension change handled; test with fake em
 ## Phase 3 — Tasks, follow-up and the heartbeat (core of M1)
 
 ### WI-3.1 Task storage and service
-Table `assistant_tasks` (ARCHITECTURE §4), repository, `TaskService`:
-`create/list/get/update/complete/snooze/drop`, recurrence next-occurrence calculation,
-owner timezone conversion via `ProfileService.effective_timezone(owner_id)` (UTC in
-storage). Tasks are **owner-level** (work with no active assistant profile) and **per owner**
-(`admin_user_ids` may hold several admins). Completing a recurring occurrence writes an
-`assistant_task_runs` row (WI-3.12) and schedules the next one.
-Acceptance: lifecycle and recurrence tests on a fixed clock, incl. DST boundaries;
-migration upgrade test; owner isolation.
+Table `assistant_tasks` exactly as in ARCHITECTURE §4 (`owner_id` BIGINT; UTC text timestamps
+in the fixed format; `utc_iso()` helper), repository, `TaskService` in
+`app/services/assistant_task_service.py`: `create/list/get/update/complete/snooze/drop`, the
+transitions of ARCHITECTURE §5.2 that belong to the service (create → `next_check_at`,
+snooze, done, drop, recurring roll-forward), recurrence next-occurrence calculation, owner
+timezone conversion via `ProfileService.effective_timezone(owner_id)` validated with
+`ZoneInfo` (invalid → configured default, logged once). Decisions: untimed tasks are allowed
+(`due_at` NULL, never pushed); a date-only task gets `assistant_default_time`; a recurring task
+is updated in place (no new row); `max_attempts` NULL means the setting. Tasks are
+**owner-level** (no active assistant profile needed) and **per owner** (`admin_user_ids` may
+hold several admins). This WI does **not** write `assistant_task_runs` (WI-3.12).
+Creates the migration and the upgrade-test helper (ARCHITECTURE §9).
+Acceptance: lifecycle and recurrence tests on an injected clock, including DST with an
+injected DST zone; migration upgrade test from head `99aabbccdde0`; owner isolation; string
+comparison of stored timestamps orders correctly.
 
 ### WI-3.2 Commands and buttons
 `app/handlers/tasks.py`: `/task add <when> <title>`, `/tasks` (today/overdue/all),
 `/task done|drop|snooze <id>`; inline buttons `task:done|snooze|drop`. Owner-only.
-Time parsing: evaluate a library first (for example `dateparser`, which supports Russian)
-against a synthetic ru/en case table before writing a hand-rolled grammar; keep a strict
-fallback for simple forms; ambiguity → ask; always echo the resolved local date and time
-for confirmation. Commands work with no active assistant profile.
+Time parsing per **ADR 0004** in `app/services/assistant_time_grammar.py` (pure functions):
+own grammar for the frequent ru/en forms, `dateparser~=1.4` (added to `requirements.txt` in
+this WI, imported lazily) only as a guarded fallback for the residue. The test set is
+[DATE_CASES.md](DATE_CASES.md): rules R1–R10, 31 single phrases and 9 sentences, including
+the silent-failure cases. The grammar extracts the time expression from anywhere in the text
+and removes it; the remainder is the title (R8). The confirmation draft, its in-memory store
+and callback data follow ARCHITECTURE §5.1; callback handlers check task ownership
+(ARCHITECTURE §5.3). Commands work with no active assistant profile. `/pause` and `/resume`
+belong to WI-3.11.
 Register handlers in `app/main.py`; route callbacks in `callbacks.py`.
-Acceptance: parser table tests (`18:00`, `завтра 9:30`, `через 2 часа`, `в пятницу`),
-callback tests, non-owner rejected, private chat only (ignore business updates like
-`assistant_command` does).
+Acceptance: every row of DATE_CASES.md passes with an injected clock and zone; callback tests
+including a callback from a different admin on someone else's task; non-owner rejected;
+private chat only (ignore business updates like `assistant_command` does); a test shows
+`dateparser` is reached only from the fallback path.
 
-### WI-3.3 Natural-language capture with confirmation
-In assistant chat, detect task intent; try deterministic parse, then LLM extraction
-(`assistant_task_parse`, JSON). Always show a confirmation with buttons before writing.
-Acceptance: never writes without confirmation; malformed LLM JSON falls back to a
-clarifying question; covered with a fake LLM.
+### WI-3.3 Trigger-phrase capture (M1)
+Routing decision: in the owner's private direct chat, a text message whose start matches a
+trigger phrase (`напомни`, `напомнить`, `remind me`, `задача:`, `task:`) goes to task capture
+**before** the assistant and contact routing in `messages.py`, with or without an active
+profile, gated by `assistant_task_triggers_enabled` and **not** by `ai_replies_enabled`.
+Anything else keeps today's routing. No LLM is involved; the confirmation draft is the one from
+ARCHITECTURE §5.1. Acceptance: trigger text never reaches the contact pipeline or Suggest
+Inbox; non-trigger text routes exactly as before (regression tests for `messages.py`); never
+writes without confirmation; the setting turns it off.
+
+### WI-3.3b LLM extraction of tasks (M2)
+For free-form phrases without a trigger inside an active assistant chat: `assistant_task_parse`
+(JSON), then the same confirmation. Acceptance: malformed JSON falls back to a clarifying
+question; covered with a fake LLM; part of the WI-1.6 eval set.
 
 ### WI-3.4 Action model, executor and log
-`assistant_actions.py`: frozen `Action` dataclasses and `ActionExecutor` (quiet hours,
-daily cap, attempt cap, lease before send, confirmation after send, retry with backoff on
-failure, logging to `assistant_action_log`). Risk classes and the autonomy policy are **not**
-part of M1 (added in Phase 4). Table + repository + migration.
-Acceptance: cap/quiet-hours suppression logged with reasons; concurrent lease test (two
-executors, one notification); failed send leaves `attempts` unchanged and is retried; a
-crash between send and confirmation yields at most one duplicate, never a lost reminder.
+`app/services/assistant_actions.py`: frozen `Action` dataclasses and `ActionExecutor`
+implementing the state machine of ARCHITECTURE §5.2 (its table **is** the acceptance
+specification): pause check, quiet-hours and cap deferral with one aggregated log row, lease,
+send with a 10 s timeout, confirmation, failure classification (`RetryAfter`, network,
+`Forbidden`, `BadRequest`), callback-safe conditional updates, logging to `assistant_action_log`.
+Risk classes and the autonomy policy are **not** part of M1 (Phase 4). Table + repository +
+migration.
+Acceptance: one test per row of the §5.2 table; concurrent lease test (two executors, one
+notification); a failed send leaves `attempts` unchanged and is retried with the stated
+backoff; a callback during an in-flight send is not overwritten; a simulated crash between
+send and confirmation yields at most one duplicate per crash and never a lost reminder;
+deferral writes one log row per owner and window, not one per task per tick.
 
 ### WI-3.5 Heartbeat tick
-`assistant_heartbeat_service.py` with `Decider` protocol and `RuleDecider` (ARCHITECTURE
-§5.2), looping over the owners that have open tasks. `app/jobs/assistant_jobs.py` registers a
-60 s `JobQueue` job (guard for `job_queue is None` like greetings; pass
-`job_kwargs={"max_instances": 1, "coalesce": True}`). Sends via
-`context.bot`; writes `assistant_heartbeat_last_tick`. Optional LLM wording is behind
-a setting and falls back to templated text on any error.
-Acceptance: table-driven `RuleDecider` tests; downtime-storm digest; tick survives an
-exception in one task (others still processed); no LLM call in default configuration.
+`app/services/assistant_heartbeat_service.py` with the `Decider` protocol and `RuleDecider`
+(ARCHITECTURE §5.2), looping over `admin_user_ids` ∩ owners that have a selectable task
+(snoozed-only owners included via `next_check_at`). `app/jobs/assistant_jobs.py` registers the
+60 s `JobQueue` job exactly as ARCHITECTURE §2 rule 5 (guard for `job_queue is None` like
+greetings). Sends via `context.bot`; writes `assistant_heartbeat_last_tick` and counters; NoOp
+ticks are not logged. Optional LLM wording is behind a setting and falls back to templated
+text on any error. The end-of-day digest is WI-3.14; ignore/pause logic is WI-3.11.
+Acceptance: table-driven `RuleDecider` tests (due, follow-up, last reminder, roll-forward of a
+recurring task that gave up, `gave_up_at` is set once and the task is not selected again);
+downtime-storm digest; the tick survives an exception in one task and in one owner (others
+still processed); no LLM call in the default configuration; a restart test: overdue tasks are
+picked up by the first tick.
 
 ### WI-3.6 Mini App: Tasks and Activity
 Admin API endpoints (initData-auth, owner only): list/create/update/complete/snooze/drop
 tasks; list action log (paging, filters); read/write assistant settings (quiet hours,
-follow-up interval/attempts, caps, autonomy level shown read-only at 0).
+follow-up interval/attempts, caps, pause state).
 Mini App tabs "Tasks" and "Activity" with inline JS and existing i18n mechanism.
 Acceptance: API auth tests (`test_api_auth.py` pattern); `node --check`; manual UI check.
 
@@ -222,11 +286,19 @@ message text crosses the signal interface; extraction is Eval-gated (contact pil
 
 ---
 
+### Items added by the 2026-09-26 review (the phase is in the ID)
+
 ### WI-3.9 Voice input for the assistant
-Owner voice notes are transcribed with the existing transcription path and routed like text:
-task capture (confirmation echo shows the transcript), or assistant chat when a profile is
-active. Acceptance: `voice.py` routes owner voice to the assistant service; non-owner voice
-is unaffected; transcription failure gives a clear message and creates nothing.
+Depends on WI-3.3 and WI-0.1a (E: transcription availability); **blocked until the configured
+transcription path is verified** in the target environment. In `voice.py`, after
+transcription and **before** `memory_service.record_user_message` and the Suggest Inbox draft,
+an owner transcript that starts with a trigger phrase goes to task capture (the confirmation
+shows the transcript). Non-trigger voice keeps today's behavior. Routing voice to an active
+assistant profile is a separate later item. Also resolve the `reply_mode = "auto"` fallback
+in `voice.py` so no path can send to a contact (report to the owner; fix under the contact
+pillar's rules). Acceptance: trigger voice never lands in contact memory or the Suggest
+Inbox; non-owner voice is unaffected; transcription failure gives a clear message and
+creates nothing.
 
 ### WI-3.10 Export, full delete and retention
 `/assistant export` (owner data as a file), `/assistant wipe` (tasks, memories, directives,
@@ -234,21 +306,34 @@ action log, assistant history) with confirmation; retention job that prunes the 
 and finished task runs after a configurable age. Acceptance: wipe leaves contact data intact.
 
 ### WI-3.11 Backoff, auto-pause and `/pause`
-Ignored-notification streak, interval multiplication, pause after `N` ignores, `/pause
-<duration>`, `/resume`, one explanatory message on auto-pause (ARCHITECTURE §5.2).
-Acceptance: table-driven tests; paused owners get no pushes but `/tasks` still lists due items.
+Owner-level ignored streak, interval multiplication, auto-pause, `/pause <N>m|<N>h|<N>d|until
+HH:MM` (max 30 days), `/resume` (answers with a digest of due and overdue tasks), one message on
+auto-pause; all exactly as ARCHITECTURE §5.2 ("Ignored notifications"). Any task button or
+task command resets the streak and clears auto-pause.
+Acceptance: table-driven tests including grammar errors of `/pause`; paused owners get no
+pushes but `/tasks` still lists everything; the streak is per owner, not per task.
 
 ### WI-3.12 Task run history
 `assistant_task_runs` for recurring tasks: per-occurrence outcome and notification count;
-`/tasks stats` and Mini App view (streaks, missed rate).
+`/tasks stats` and Mini App view (streaks, missed rate). Not part of M1: this WI creates the
+table and starts writing runs on done, roll-forward and miss; it depends on WI-3.1 and
+WI-3.4 and back-fills nothing.
 
 ### WI-3.13 Unify existing features with the assistant
-Scope from the WI-0.1 gap table: greeting rules and birthdays surfaced as tasks/proposals,
+Scope from the WI-0.1b gap table: greeting rules and birthdays surfaced as tasks/proposals,
 mood entries as a journal the assistant can reference, `/remember` notes as assistant
 memory candidates (reuse before building `assistant_memories`), weather in daily digests.
 
+### WI-3.14 End-of-day digest (M1)
+Once per owner-local day at `assistant_digest_time`: overdue and gave-up tasks (up to 10) with
+buttons Done / Tomorrow / Drop, exactly as ARCHITECTURE §5.2. Not sent to paused owners; counts
+as one notification against the daily cap; `assistant_last_digest_date` prevents repeats.
+Acceptance: one digest per day across restarts; nothing sent when there is nothing overdue;
+"Tomorrow" moves `next_check_at` to the next day's default time and resets attempts.
+
 ### WI-1.6 Assistant eval sets
-Synthetic ru/en cases for task parsing (dates, relative times, ambiguities, DST) and for the
+Synthetic ru/en cases for task parsing (start from the ADR 0004 table: dates, relative times,
+ambiguities, DST, silent-failure classes) and for the
 memory filter (store/skip); an offline runner beside Eval Lab reporting accuracy and
 failures. Acceptance: runs in CI without network; a regression drops the score visibly.
 
@@ -262,6 +347,27 @@ When contact and assistant share a local model, contact draft generation has pri
 (semaphore or priority queue in front of the assistant `LLMService`); measure added
 latency in a test with a fake slow provider.
 
+### WI-2.5 SQLite hardening
+Production runs SQLite (single file, three writers: bot loop, API thread, `BackgroundWorker`).
+In `db.py` set, for every SQLite connection (SQLAlchemy `connect` event): `journal_mode=WAL`,
+an explicit `busy_timeout` (for example 30 s) and `synchronous=NORMAL`; use `BEGIN IMMEDIATE`
+for the lease and other read-then-write statements; keep write transactions short. Check
+that backups use the online `.backup` API (not a plain file copy of a WAL database) and
+document the procedure without infrastructure details. Acceptance: a two-thread contention
+test does not raise `database is locked`; fresh databases and tests use the same pragmas as
+production; the executor retries once on `database is locked`.
+
+### WI-2.6 Vectorized, off-loop similarity search
+`cosine_similarity` in `embedding_service.py` unpacks and multiplies in pure Python and recall
+loads every embedding of a contact: measured on 2026-09-26, about 0.12 s per 1,000 vectors of
+1,024 dimensions (0.35 s for today's largest contact of ~3,000, about 2.4 s at 20,000), and it
+blocks the bot's event loop. Replace it with a vectorized search over pre-normalized vectors
+(for example `numpy`, or an in-memory normalized matrix cached per user and invalidated on
+index writes), and run it with `asyncio.to_thread` or an executor. Keep the storage format
+(float32 blobs) so no re-embedding is needed. Evaluate `sqlite-vec` only if a single owner's
+corpus passes about 100,000 vectors. Acceptance: same top-k results as the current function on
+a fixture; at least 10× faster on 5,000 vectors; the event loop is not blocked during search.
+
 ## Phase 4 — Tools with consent (design detail deferred)
 
 - WI-4.1 Tool registry: name, schema, risk class, permission; owner-only.
@@ -269,6 +375,8 @@ latency in a test with a fake slow provider.
   re-armed on tainted turns (attachment, URL, external fetch), logged.
 - WI-4.3 First read-only tools: web search, URL fetch (SSRF-hardened: block private ranges,
   redirects re-checked), notes. Each call in the action log.
+Phase 4 also introduces the autonomy-level setting (default 0) and the risk-class policy the
+Consent Gate needs (ARCHITECTURE §6); Phase 5 (WI-5.2) is the first user of levels 1–2.
 Write a detailed spec after M1 is used for a few weeks; requirements will be clearer.
 
 ## Phase 5 — Extensibility (deferred)
@@ -297,3 +405,8 @@ moved to WI-3.9.
 3. Contact-derived signals and commitment proposals stay off until the owner enables them.
 4. Backoff: factor 2, auto-pause after 3 ignored notifications in a row.
 5. Cloud budget defaults to zero (local only) until the owner sets a cap.
+6. Default task time 09:00, digest at 20:00, task triggers `напомни`, `напомнить`, `remind me`,
+   `задача:`, `task:` (all configurable).
+7. Production uses SQLite (verified 2026-09-26). Open: set WAL and an explicit busy timeout in
+   `db.py` for all connections (WI-0.1a D decides); keep SQL portable to PostgreSQL.
+8. PTB is pinned `~=22.7` (Bot API 10.0 is fully supported in 22.8); no upgrade is needed for M1.

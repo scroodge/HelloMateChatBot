@@ -14,7 +14,7 @@ Do not restore automatic contact sending from old README examples or phase plans
 
 HelloMate is being developed as two pillars: the contact companion and an owner-only
 personal assistant (tasks, follow-up heartbeat, memory, later tools). Read
-`docs/adr/0001-0003`, `docs/assistant/ARCHITECTURE.md` and
+`docs/adr/0001-0004`, `docs/assistant/ARCHITECTURE.md` and
 `docs/assistant/IMPLEMENTATION_SPEC.md` before assistant work. These are design
 documents; verify actual behavior in code before treating a capability as shipped.
 Assistant rules: proactive messages go to the owner only; assistant code must not read
@@ -43,7 +43,8 @@ text in the Mini App only through `escHtml`.
 - `app/services/llm/`: providers, generation traces, resilience and fallback.
   Configuration is in `app/config.py`; candidate experiments have separate settings.
 - `app/database/schema.py`: SQLAlchemy Core schema; `repositories/`: persistence;
-  `db.py`: synchronous engine and startup provisioning. Support SQLite and PostgreSQL.
+  `db.py`: synchronous engine and startup provisioning. Production runs SQLite (verified
+  2026-09-26); keep SQL portable to PostgreSQL, which the code supports but does not use.
 - `app/api/main.py`: API composition/lifespan in a separate thread; compare its
   wiring with `app/main.py` when changing shared services.
 - `app/api/admin_routes.py`: admin endpoints; `auth.py`: Telegram initData validation.

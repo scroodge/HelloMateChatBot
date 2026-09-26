@@ -13,7 +13,9 @@ Single place to control plan execution. Scope and acceptance criteria live in
 3. **Write to agentmemory** whenever something is decided, finished or discovered, and when
    a backlog item changes state (`memory_save`, project `hellomate`; reusable lessons via
    `memory_lesson_save`). Do not store secrets, real infrastructure details or owner ids in
-   this repository; those stay in private memory.
+   this repository; those stay in private memory. The agentmemory MCP server is configured
+   in the developer's Claude Code environment, not in this repository; if its tools are
+   unavailable, note that in the item's Notes and tell the owner.
 4. An item is `done` only when its acceptance criteria and the common definition of done
    in the spec are met and verified (tests run, results reported).
 5. Adding or splitting items is allowed; keep IDs stable. Mirror to a GitHub issue when the
@@ -24,9 +26,9 @@ Statuses: `todo` · `in-progress` · `blocked` · `done` · `dropped`.
 ## Milestones
 
 - **M0 — Documentation and baseline:** P0 items.
-- **M1 — Local assistant with task follow-up (trimmed after review):** WI-0.1 (short), WI-0.2,
-  WI-1.1, WI-3.1 … WI-3.5, WI-3.9 (voice), WI-3.11 (pause/backoff). No autonomy levels,
-  no risk classes, no memory yet.
+- **M1 — Local assistant with task follow-up (trimmed after review):** WI-0.1a, WI-0.2,
+  WI-1.1, WI-3.1 … WI-3.5, WI-3.11, WI-3.14, and WI-3.9 (voice) once transcription is
+  verified. No memory, no LLM task extraction, no autonomy levels, no risk classes.
 - **M2 — Memory and observability:** WI-1.2 … WI-1.4, WI-2.x, WI-3.6, WI-3.7.
 - **M3 — Tools and extensions:** Phases 4–5.
 
@@ -34,37 +36,44 @@ Statuses: `todo` · `in-progress` · `blocked` · `done` · `dropped`.
 
 | ID | Title | Phase | Status | Depends | Issue | Updated | Notes |
 |---|---|---|---|---|---|---|---|
-| DOC-1 | ADRs 0001–0003, ARCHITECTURE, IMPLEMENTATION_SPEC, PLAN | P0 | done | — | — | 2026-09-26 | Uncommitted at time of writing |
+| DOC-1 | ADRs 0001–0003, ARCHITECTURE, IMPLEMENTATION_SPEC, overview (now `README.md`) | P0 | done | — | — | 2026-09-26 | Uncommitted at time of writing |
 | DOC-2 | BORROWED_SOLUTIONS, BACKLOG, agent rules in AGENTS.md | P0 | done | DOC-1 | — | 2026-09-26 | Syne is Apache-2.0; Mitra has no license |
 | DOC-3 | Apply plan-review fixes to docs (timezone, multi-owner, owner-level tasks, delivery, M1 scope) | P0 | done | DOC-2 | — | 2026-09-26 | Review findings in agentmemory |
-| WI-0.1 | Gap table + ADR 0004 (memory storage choice) | P0 | todo | — | — | 2026-09-26 | Writes `BASELINE.md`; must also cover greetings, mood, `/remember` (rag notes), weather, and structural isolation of assistant rows |
+| DOC-4 | Docs cleanup, ADR 0004 (date parsing), docs/assistant/README.md | P0 | done | DOC-3 | — | 2026-09-26 | Removed PHASE_6_7_PLAN, PROJECT_ANALYSIS, PERSONAL_ASSISTANT_PLAN, memory/project_business_reply_mode (all in git history) |
+| DOC-5 | Apply independent readiness review: state machine, DATE_CASES, routing, UTC format, BigInteger, provider inheritance | P0 | done | DOC-4 | — | 2026-09-26 | Reviewer verdict was NOT READY; fixes applied, second review pending |
+| WI-0.1a | Baseline facts for M1 (isolation audit, time, routing, DB backend question, voice transcription) | P0 | todo | — | — | 2026-09-26 | Writes `BASELINE.md` A–E; DB backend resolved 2026-09-26 (production = SQLite, alembic head = repo head, deployed commit = repo HEAD); still to document: journal mode and busy timeout |
+| WI-0.1b | Full gap table + ADR 0005 (memory storage choice) | P0 | todo | WI-0.1a | — | 2026-09-26 | M2; covers greetings, mood, `/remember`, weather; proposes structural isolation |
 | WI-0.2 | OpenRouter/OpenAI-compatible URL check | P0 | todo | — | — | 2026-09-26 | |
 | WI-0.3 | Baseline test + Eval Lab run | P0 | todo | — | — | 2026-09-26 | |
 | WI-0.4 | Attribution decision (NOTICE file, repo license check) | P0 | todo | — | — | 2026-09-26 | Needed only if Syne code is copied |
 | WI-0.5 | Verify README-only borrowed items (S9–S12, M6) in source | P0 | todo | — | — | 2026-09-26 | history tools, cmd_repair/memory, shell_guard, fetch_url, loop_detection, mcp_manager |
-| WI-1.1 | Per-pillar provider settings (+ anthropic provider) | P1 | todo | WI-0.2 | — | 2026-09-26 | ADR 0003 |
+| WI-1.1 | Per-pillar provider settings (+ anthropic provider) | P1 | todo | WI-0.2 | — | 2026-09-26 | ADR 0003: group-wise inheritance, anthropic assistant-only, no fallback inheritance, configurable stop sequences, provider close on shutdown |
 | WI-1.2 | Assistant context compiler | P1 | todo | — | — | 2026-09-26 | |
-| WI-1.3 | Assistant memory (append-only, recall-time conflicts, decay v3) | P1 | todo | WI-0.1 | — | 2026-09-26 | Updated per BORROWED S1–S7 |
+| WI-1.3 | Assistant memory (append-only, recall-time conflicts, decay v3) | P1 | todo | WI-0.1b | — | 2026-09-26 | Updated per BORROWED S1–S7 |
 | WI-1.4 | Assistant history search/expand | P1 | todo | WI-0.5 | — | 2026-09-26 | |
-| WI-1.5 | Contact fact dedup/conflict (Eval-gated) | P1 | todo | WI-0.1, WI-0.3 | — | 2026-09-26 | Only if gap confirmed |
+| WI-1.5 | Contact fact dedup/conflict (Eval-gated) | P1 | todo | WI-0.1b, WI-0.3 | — | 2026-09-26 | Only if gap confirmed |
 | WI-2.1 | `/status` and `/repair` | P2 | todo | WI-1.1 | — | 2026-09-26 | |
 | WI-2.2 | Resumable re-embed job | P2 | todo | WI-0.5 | — | 2026-09-26 | |
 | WI-3.1 | Task storage and service | P3 | todo | — | — | 2026-09-26 | Migration from head `99aabbccdde0` |
-| WI-3.2 | `/task` commands, buttons, time parser | P3 | todo | WI-3.1 | — | 2026-09-26 | |
-| WI-3.3 | Natural-language capture with confirmation | P3 | todo | WI-3.2, WI-1.1 | — | 2026-09-26 | |
+| WI-3.2 | `/task` commands, buttons, time parser | P3 | todo | WI-3.1 | — | 2026-09-26 | ADR 0004: own grammar + guarded `dateparser~=1.4` fallback |
+| WI-3.3 | Trigger-phrase capture (text) with confirmation | P3 | todo | WI-3.2, WI-0.1a | — | 2026-09-26 | M1; runs before assistant/contact routing; independent of `ai_replies_enabled` |
+| WI-3.3b | LLM extraction of tasks (free-form, active chat) | P3 | todo | WI-3.3, WI-1.1, WI-1.6 | — | 2026-09-26 | M2 |
+| WI-3.14 | End-of-day digest | P3 | todo | WI-3.5 | — | 2026-09-26 | M1 |
 | WI-3.4 | Action model, executor, action log | P3 | todo | WI-3.1 | — | 2026-09-26 | |
 | WI-3.5 | Heartbeat tick (RuleDecider) | P3 | todo | WI-3.4 | — | 2026-09-26 | Runs in bot JobQueue |
 | WI-3.6 | Mini App: Tasks and Activity | P3 | todo | WI-3.4 | — | 2026-09-26 | |
 | WI-3.7 | Directives (with goal priority) | P3 | todo | WI-1.2 | — | 2026-09-26 | |
 | WI-3.8 | Commitment proposals from owner-authored messages + derived signals (off by default) | P3 | todo | WI-3.5 | — | 2026-09-26 | Bridge between pillars; contact text never creates tasks directly |
-| WI-3.9 | Voice input for the assistant (dictate tasks) | P3 | todo | WI-3.2 | — | 2026-09-26 | `voice.py` has no assistant routing today; moved up from Phase 5 |
+| WI-3.9 | Voice input for the assistant (dictate tasks) | P3 | blocked | WI-3.3, WI-0.1a | — | 2026-09-26 | Blocked until the transcription endpoint is verified in the target environment; routing must precede `record_user_message` in `voice.py` |
 | WI-3.10 | Export, full delete and retention of assistant data | P3 | todo | WI-3.4 | — | 2026-09-26 | Action-log pruning included |
 | WI-3.11 | Backoff on ignored notifications, auto-pause, `/pause` `/resume` | P3 | todo | WI-3.5 | — | 2026-09-26 | Part of M1 |
 | WI-3.12 | Task run history (recurring series, statistics) | P3 | todo | WI-3.1 | — | 2026-09-26 | `assistant_task_runs` |
-| WI-3.13 | Unify greetings, mood and notes with the assistant | P3 | todo | WI-0.1 | — | 2026-09-26 | Scope decided by the WI-0.1 gap table |
+| WI-3.13 | Unify greetings, mood and notes with the assistant | P3 | todo | WI-0.1b | — | 2026-09-26 | Scope decided by the WI-0.1b gap table |
 | WI-1.6 | Assistant eval sets (task parsing ru/en, memory filter) | P1 | todo | WI-0.3 | — | 2026-09-26 | Synthetic, offline, alongside Eval Lab |
 | WI-2.3 | Per-pillar cloud budget guard and usage view | P2 | todo | WI-1.1 | — | 2026-09-26 | Uses `generation_runs` token counts |
 | WI-2.4 | Local-model priority for contact drafts over assistant calls | P2 | todo | WI-1.1 | — | 2026-09-26 | Shared Ollama contention |
+| WI-2.5 | SQLite hardening: WAL, busy timeout, BEGIN IMMEDIATE for leases, online backup check | P2 | todo | WI-0.1a | — | 2026-09-26 | Should land before or with WI-3.4 (lease); prod = SQLite |
+| WI-2.6 | Vectorized, off-loop similarity search (numpy or cached matrix) | P2 | todo | — | — | 2026-09-26 | Measured: 0.12 s/1k vectors pure Python; largest contact ~3k vectors, blocks event loop |
 | WI-4.1 | Tool registry | P4 | todo | WI-3.4 | — | 2026-09-26 | Spec after M1 use |
 | WI-4.2 | Consent Gate | P4 | todo | WI-4.1 | — | 2026-09-26 | BORROWED S8 |
 | WI-4.3 | Read-only tools (search, fetch, notes) | P4 | todo | WI-4.2 | — | 2026-09-26 | |
@@ -74,5 +83,11 @@ Statuses: `todo` · `in-progress` · `blocked` · `done` · `dropped`.
 ## Change log
 
 - 2026-09-26: backlog created; DOC-1, DOC-2 completed.
+- 2026-09-26: independent readiness review (verdict NOT READY) applied (DOC-5): task state
+  machine in ARCHITECTURE 5.2, DATE_CASES.md, trigger-based routing decision, UTC text format,
+  BigInteger ids, group-wise provider inheritance, M1 re-scoped (WI-0.1a, WI-3.14, WI-3.3
+  trigger-only, WI-3.9 blocked), `assistant_task_runs` moved out of WI-3.1.
+- 2026-09-26: docs cleanup and date-library decision (DOC-4): ADR 0004 accepted; assistant
+  memory ADR renumbered to 0005; obsolete docs removed.
 - 2026-09-26: plan review applied (DOC-3): docs corrected; M1 trimmed; added WI-1.6, WI-2.3,
   WI-2.4, WI-3.9 … WI-3.13; WI-3.8 redefined as commitment proposals; voice moved from P5 to P3.
