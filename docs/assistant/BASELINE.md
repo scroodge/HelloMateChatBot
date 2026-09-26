@@ -74,13 +74,31 @@ and the `off` mode return at `:41-42` must not swallow an owner's task voice not
 - Production runs **SQLite** (checked read-only on 2026-09-26; no infrastructure details kept
   here). The engine is built without any pragma: `app/database/db.py:80-85` passes only
   `check_same_thread=False` and `pool_pre_ping=True`. **No WAL, no `busy_timeout`, no
-  `synchronous`** are set, so SQLite defaults apply (rollback journal, busy timeout 0 with
-  Python's driver default of 5 s). WI-2.5 sets WAL and a busy timeout on every connection.
+  `synchronous`** were set at the time of the audit (SQLite defaults: rollback journal, Python's
+  driver default wait of 5 s). **WI-2.5 (done 2026-09-26)** now sets `journal_mode=WAL`,
+  `busy_timeout=30000` and `synchronous=NORMAL` on every SQLite connection. Alembic's own
+  engine (`alembic/env.py`) does not apply them; WAL persists in the file, the wait falls back
+  to the driver default.
 - Schema is created from `schema.py` on a fresh DB and stamped at head; existing DBs run
   `alembic upgrade head` at start (`db.py:98+`). Current head: `99aabbccdde0`.
 - PostgreSQL is supported by the code (`pg_insert`, `psycopg`) but not the deployment target.
   If ever used, `user_id` columns are `Integer` (int4) and cannot store assistant keys such as
   `-10000000000001`; new tables must use `BigInteger` as the spec says.
+
+### SQLite backups (WI-2.5)
+
+Since WI-2.5 every SQLite connection runs in WAL mode (`app/database/db.py`), so the database is
+the `.db` file **plus** `-wal` and `-shm` side files. A plain `cp` of the `.db` file alone can
+miss committed data. Take backups with SQLite's online backup, which is safe while the bot runs:
+
+```
+sqlite3 /path/to/hellomate.db ".backup '/path/to/backup/hellomate-$(date +%F).db'"
+```
+
+If `sqlite3` is not on the host, run the same call through Python inside the container
+(`sqlite3.connect(src).backup(sqlite3.connect(dst))`). Restore by stopping the bot and replacing
+the `.db` file, removing stale `-wal` and `-shm` files. The repo has no backup automation; the
+schedule and storage location are an operator decision and stay out of the repo.
 
 ## E. Voice transcription
 

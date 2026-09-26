@@ -56,7 +56,7 @@ Statuses: `todo` · `in-progress` · `blocked` · `done` · `dropped`.
 | WI-1.5 | Contact fact dedup/conflict (Eval-gated) | P1 | todo | WI-0.1b, WI-0.3 | — | 2026-09-26 | Only if gap confirmed |
 | WI-2.1 | `/status` and `/repair` | P2 | todo | WI-1.1 | — | 2026-09-26 | |
 | WI-2.2 | Resumable re-embed job | P2 | todo | WI-0.5 | — | 2026-09-26 | |
-| WI-3.1 | Task storage and service | P3 | todo | — | — | 2026-09-26 | Migration from head `99aabbccdde0` |
+| WI-3.1 | Task storage and service | P3 | done | — | — | 2026-09-26 | Table `assistant_tasks` + migration `aabbccddeef1` (head), `AssistantTasksRepository` (`update_where`), `AssistantTaskService`, `AssistantSettings`, `SystemClock`, `utc_iso`. 347 tests pass on Python 3.12 (33 new incl. DST, isolation, migration upgrade). Not wired into `main.py` yet (WI-3.2/3.4). Local `.venv` is Python 3.10: new code uses `datetime.UTC` (3.11+, the project target is 3.12), so run tests on 3.12 |
 | WI-3.2 | `/task` commands, buttons, time parser | P3 | todo | WI-3.1 | — | 2026-09-26 | ADR 0004: own grammar + guarded `dateparser~=1.4` fallback |
 | WI-3.3 | Trigger-phrase capture (text) with confirmation | P3 | todo | WI-3.2, WI-0.1a | — | 2026-09-26 | M1; runs before assistant/contact routing; independent of `ai_replies_enabled` |
 | WI-3.3b | LLM extraction of tasks (free-form, active chat) | P3 | todo | WI-3.3, WI-1.1, WI-1.6 | — | 2026-09-26 | M2 |
@@ -74,7 +74,7 @@ Statuses: `todo` · `in-progress` · `blocked` · `done` · `dropped`.
 | WI-1.6 | Assistant eval sets (task parsing ru/en, memory filter) | P1 | todo | WI-0.3 | — | 2026-09-26 | Synthetic, offline, alongside Eval Lab |
 | WI-2.3 | Per-pillar cloud budget guard and usage view | P2 | todo | WI-1.1 | — | 2026-09-26 | Uses `generation_runs` token counts |
 | WI-2.4 | Local-model priority for contact drafts over assistant calls | P2 | todo | WI-1.1 | — | 2026-09-26 | Shared Ollama contention |
-| WI-2.5 | SQLite hardening: WAL, busy timeout, BEGIN IMMEDIATE for leases, online backup check | P2 | todo | WI-0.1a | — | 2026-09-26 | M1; must land before or with WI-3.4 (lease); prod = SQLite |
+| WI-2.5 | SQLite hardening: WAL, busy timeout, BEGIN IMMEDIATE for leases, online backup check | P2 | done | WI-0.1a | — | 2026-09-26 | WAL + busy_timeout 30 s + synchronous NORMAL on every SQLite connection (`db.py`), pragma and two-thread contention tests, backup procedure in BASELINE §D. Deferred to WI-3.4: `BEGIN IMMEDIATE` for the lease. Dropped: "executor retries once" (there is no executor; the 30 s timeout covers it). Prod WAL state not re-checked; the pragma is persistent once the new code starts |
 | WI-2.6 | Vectorized, off-loop similarity search (numpy or cached matrix) | P2 | todo | — | — | 2026-09-26 | Measured: 0.12 s/1k vectors pure Python; largest contact ~3k vectors, blocks event loop |
 | WI-4.1 | Tool registry | P4 | todo | WI-3.4 | — | 2026-09-26 | Spec after M1 use |
 | WI-4.2 | Consent Gate | P4 | todo | WI-4.1 | — | 2026-09-26 | BORROWED S8 |

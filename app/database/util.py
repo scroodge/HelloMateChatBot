@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Iterable, Mapping
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Any
 
 from sqlalchemy import Table
@@ -43,3 +43,24 @@ def upsert(
         set_={column: statement.excluded[column] for column in update_columns},
     )
     connection.execute(statement)
+
+
+UTC_ISO_FORMAT = "%Y-%m-%dT%H:%M:%S+00:00"
+
+
+def utc_iso(value: datetime) -> str:
+    """Format an aware datetime as UTC text, second precision, fixed width.
+
+    The fixed format makes string comparison equal chronological comparison on SQLite and
+    PostgreSQL. Naive values are rejected: the assistant tables never store local time.
+    """
+
+    if value.tzinfo is None or value.utcoffset() is None:
+        raise ValueError("utc_iso requires a timezone-aware datetime")
+    return value.astimezone(UTC).strftime(UTC_ISO_FORMAT)
+
+
+def parse_utc_iso(text: str) -> datetime:
+    """Parse text written by :func:`utc_iso` into an aware UTC datetime."""
+
+    return datetime.strptime(text, UTC_ISO_FORMAT).replace(tzinfo=UTC)

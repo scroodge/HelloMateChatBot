@@ -12,10 +12,11 @@ from __future__ import annotations
 from pathlib import Path
 from types import TracebackType
 
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, event
 from sqlalchemy.engine import Engine
 
 from app.database.repositories.assistant import AssistantProfilesRepositoryImpl
+from app.database.repositories.assistant_tasks import AssistantTasksRepositoryImpl
 from app.database.repositories.background_jobs import BackgroundJobsRepositoryImpl
 from app.database.repositories.business import BusinessRepositoryImpl
 from app.database.repositories.documents import DocumentRepositoryImpl
@@ -38,6 +39,26 @@ from app.database.repositories.shadow_reviews import ShadowReviewsRepositoryImpl
 from app.database.repositories.suggestions import SuggestionsRepositoryImpl
 from app.database.schema import metadata
 
+SQLITE_BUSY_TIMEOUT_MS = 30_000
+
+
+def _configure_sqlite_connection(dbapi_connection: object, _record: object) -> None:
+    """Apply the same pragmas to every SQLite connection (production and tests).
+
+    The bot loop, the Mini App API thread and the background worker all write to one
+    file. WAL lets readers run beside a writer, the busy timeout makes a blocked writer
+    wait instead of raising ``database is locked``, and NORMAL is the recommended
+    durability level for WAL.
+    """
+
+    cursor = dbapi_connection.cursor()
+    try:
+        cursor.execute("PRAGMA journal_mode=WAL")
+        cursor.execute(f"PRAGMA busy_timeout={SQLITE_BUSY_TIMEOUT_MS}")
+        cursor.execute("PRAGMA synchronous=NORMAL")
+    finally:
+        cursor.close()
+
 
 class Database:
     """Owns the SQLAlchemy engine and exposes repository accessors."""
@@ -56,6 +77,7 @@ class Database:
         self.facts = ContactFactsRepositoryImpl(self)
         self.fact_categories = FactCategoriesRepositoryImpl(self)
         self.assistant_profiles = AssistantProfilesRepositoryImpl(self)
+        self.assistant_tasks = AssistantTasksRepositoryImpl(self)
         self.greetings = GreetingRepositoryImpl(self)
         self.greeting_rules = GreetingRulesRepositoryImpl(self)
         self.settings = SettingsRepositoryImpl(self)
@@ -83,6 +105,8 @@ class Database:
             pool_pre_ping=True,
             connect_args=connect_args,
         )
+        if self.database_url.startswith("sqlite"):
+            event.listen(self._engine, "connect", _configure_sqlite_connection)
         self._provision_schema()
 
     def _provision_schema(self) -> None:

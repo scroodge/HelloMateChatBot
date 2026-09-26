@@ -9,6 +9,7 @@ differences; the application parses them with ``datetime.fromisoformat``.
 from __future__ import annotations
 
 from sqlalchemy import (
+    BigInteger,
     Boolean,
     Column,
     Float,
@@ -434,6 +435,37 @@ assistant_profiles = Table(
     Column("created_at", Text, nullable=False),
     Index("idx_assistant_profiles_owner", "owner_id"),
     Index("uq_assistant_profiles_owner_name", "owner_id", "name", unique=True),
+)
+
+# Owner tasks for the personal assistant (docs/assistant/ARCHITECTURE.md section 4).
+# All timestamps are UTC text in ``YYYY-MM-DDTHH:MM:SS+00:00`` (see ``utc_iso``), so string
+# comparison equals chronological comparison. ``next_check_at`` is the only scheduling field.
+assistant_tasks = Table(
+    "assistant_tasks",
+    metadata,
+    Column("id", Integer, primary_key=True, autoincrement=True),
+    Column("owner_id", BigInteger, nullable=False),
+    Column("profile_id", Integer),
+    Column("title", Text, nullable=False),
+    Column("notes", Text),
+    Column("origin_ref", Text),
+    Column("due_at", Text),
+    Column("recurrence", Text),
+    Column("status", Text, nullable=False, default="open"),
+    Column("next_check_at", Text),
+    Column("attempts", Integer, nullable=False, default=0),
+    Column("max_attempts", Integer),
+    Column("failure_count", Integer, nullable=False, default=0),
+    Column("last_notified_at", Text),
+    Column("gave_up_at", Text),
+    Column("lease_until", Text),
+    Column("lease_token", Text),
+    Column("source", Text, nullable=False),
+    Column("created_at", Text, nullable=False),
+    Column("updated_at", Text, nullable=False),
+    Column("completed_at", Text),
+    Index("idx_assistant_tasks_owner_status_check", "owner_id", "status", "next_check_at"),
+    Index("idx_assistant_tasks_owner_due", "owner_id", "due_at"),
 )
 
 fact_categories = Table(

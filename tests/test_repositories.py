@@ -268,3 +268,26 @@ def test_greeting_rules_crud(database: Database) -> None:
     assert database.greeting_rules.list_enabled_rules() == []
     database.greeting_rules.delete_rule(rule.id)
     assert database.greeting_rules.count_rules(4) == 0
+
+
+def test_sqlite_connections_use_wal_and_busy_timeout(database: Database) -> None:
+    if database.engine.dialect.name != "sqlite":
+        pytest.skip("SQLite-specific pragmas")
+    with database.engine.connect() as conn:
+        assert conn.exec_driver_sql("PRAGMA journal_mode").scalar() == "wal"
+        assert conn.exec_driver_sql("PRAGMA busy_timeout").scalar() == 30_000
+        assert conn.exec_driver_sql("PRAGMA synchronous").scalar() == 1  # NORMAL
+
+
+def test_concurrent_writers_do_not_hit_database_is_locked(database: Database) -> None:
+    from concurrent.futures import ThreadPoolExecutor
+
+    def write(worker: int) -> None:
+        for i in range(40):
+            database.events.record(worker, "contention_test", {"i": i})
+
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        for future in [pool.submit(write, worker) for worker in range(1, 5)]:
+            future.result()  # re-raises OperationalError: database is locked
+
+    assert database.events.count_by_type("contention_test") == 160
