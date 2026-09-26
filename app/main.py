@@ -65,6 +65,7 @@ from app.handlers.voice import private_voice_message
 from app.jobs.assistant_jobs import TelegramNotifier, register_assistant_jobs
 from app.jobs.greeting_jobs import register_greeting_jobs
 from app.services.assistant_actions import ActionExecutor
+from app.services.assistant_context import AssistantContextCompiler
 from app.services.assistant_diagnostics import AssistantDiagnostics, ProviderInfo
 from app.services.assistant_heartbeat_service import AssistantHeartbeatService, RuleDecider
 from app.services.assistant_pause_service import AssistantPauseService
@@ -232,6 +233,9 @@ def build_application(config: Config, database: Database, processing_status_serv
         store=TaskCaptureStore(assistant_clock),
         tasks=assistant_task_service,
         settings=assistant_settings,
+    )
+    assistant_service.attach_context(
+        AssistantContextCompiler(), assistant_task_service, assistant_clock
     )
     recall_service = RecallService(
         memory_service=memory_service,

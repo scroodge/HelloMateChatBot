@@ -18,7 +18,10 @@ import re
 
 from app.database.repositories.assistant import AssistantProfilesRepository
 from app.models.assistant import AssistantProfile
+from app.services.assistant_context import AssistantContextCompiler
 from app.services.assistant_scope import ASSISTANT_KEY_BASE, assistant_key
+from app.services.assistant_settings import Clock, SystemClock
+from app.services.assistant_task_service import AssistantTaskService
 from app.services.llm import LLMService, complete_text
 from app.services.memory_service import MemoryService
 from app.services.reply_service import _sanitize_reply
@@ -56,6 +59,24 @@ class AssistantService:
         self.llm_service = llm_service
         self.settings_service = settings_service
         self.enabled = enabled
+        self.context_compiler: AssistantContextCompiler | None = None
+        self.task_service: AssistantTaskService | None = None
+        self.clock: Clock = SystemClock()
+
+    def attach_context(
+        self,
+        compiler: AssistantContextCompiler,
+        task_service: AssistantTaskService,
+        clock: Clock | None = None,
+    ) -> None:
+        """Turn on compiled context (time, rules, open tasks, later memory).
+
+        Without it the assistant keeps sending only the persona and the recent window.
+        """
+
+        self.context_compiler = compiler
+        self.task_service = task_service
+        self.clock = clock or self.clock
 
     # ------------------------------------------------------------------
     # Memory key
@@ -136,6 +157,30 @@ class AssistantService:
     # Reply
     # ------------------------------------------------------------------
 
+    def _system_messages(
+        self, owner_id: int, persona: str, history: list[dict[str, str]]
+    ) -> tuple[list[dict[str, str]], dict[str, str]]:
+        """The system messages for one reply, plus the prompt versions to record in the trace."""
+
+        if self.context_compiler is None or self.task_service is None:
+            return [{"role": "system", "content": persona}], {}
+        try:
+            zone = self.task_service.owner_zone(owner_id)
+            context = self.context_compiler.compile(
+                persona=persona,
+                now=self.clock.now(),
+                zone=zone,
+                open_tasks=self.task_service.list_tasks(owner_id),
+                live_messages=history,
+            )
+        except Exception:  # never let context assembly break the chat: fall back to the persona
+            logger.exception("Assistant context compilation failed for owner %s", owner_id)
+            return [{"role": "system", "content": persona}], {}
+        return list(context.system_messages), {
+            "prompt_version": context.prompt_version,
+            "context_policy_version": context.context_policy_version,
+        }
+
     async def reply(self, owner_id: int, user_message: str) -> str | None:
         """Generate an assistant reply for the active profile, or None.
 
@@ -150,15 +195,16 @@ class AssistantService:
 
         key = self.memory_key(profile.id)
         history = self.memory_service.as_chat_messages(key)
-        messages = [
-            {"role": "system", "content": profile.persona},
-            *history,
-            {"role": "user", "content": user_message},
-        ]
+        system_messages, versions = self._system_messages(owner_id, profile.persona, history)
+        messages = [*system_messages, *history, {"role": "user", "content": user_message}]
         try:
             reply = _sanitize_reply(
                 await complete_text(
-                    self.llm_service, messages, purpose="assistant", contact_user_id=owner_id
+                    self.llm_service,
+                    messages,
+                    purpose="assistant",
+                    contact_user_id=owner_id,
+                    **versions,
                 )
             )
         except Exception:
