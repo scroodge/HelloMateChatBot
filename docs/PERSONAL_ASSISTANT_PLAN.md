@@ -17,6 +17,23 @@ Documents: ADRs [0001](adr/0001-two-pillar-product.md),
 [assistant/IMPLEMENTATION_SPEC.md](assistant/IMPLEMENTATION_SPEC.md). This file is the
 overview; the spec is authoritative for scope and acceptance criteria.
 
+## Review amendments (2026-09-26)
+
+A self-review against the code and the September 2026 market changed the plan:
+
+- Doc errors fixed: timezone via `ProfileService.effective_timezone`; several admins are
+  possible (per-owner heartbeat); tasks are owner-level and need no active profile; voice
+  input moved into Phase 3; structural isolation of assistant rows.
+- Reliability: at-least-once delivery, backoff on ignored notifications, auto-pause and
+  `/pause`. Market signal: OpenAI retired the model-inferred Pulse in June 2026 for explicit
+  scheduled tasks, which supports the deterministic, user-defined design.
+- M1 trimmed: tasks, follow-up, voice, pause; no memory, autonomy levels or risk classes yet.
+- Added: assistant eval sets, cloud budget guard, local-model priority, export/wipe/retention,
+  task run history, unification with greetings/mood/notes.
+- Differentiation: reminders and memory are commodity in 2026; the unique value is the
+  bridge to the contact pillar (commitment proposals from the owner's own messages, nudge
+  drafts in the Suggest Inbox), with draft-only trust and measured quality.
+
 ## Path to autonomy
 
 Autonomous thinking is a later extension of the same pipeline, not a rewrite. Seams built

@@ -18,8 +18,12 @@ personal assistant (tasks, follow-up heartbeat, memory, later tools). Read
 `docs/assistant/IMPLEMENTATION_SPEC.md` before assistant work. These are design
 documents; verify actual behavior in code before treating a capability as shipped.
 Assistant rules: proactive messages go to the owner only; assistant code must not read
-contact message text (only explicit derived signals); anything that sends a Telegram
-message runs in the bot's event loop (JobQueue), not in the API thread's worker.
+contact message text (only explicit derived signals; commitment proposals are extracted on
+the contact side from owner-authored messages and reach the assistant only after owner
+approval); tasks are owner-level and per owner (`admin_user_ids` is a set); use
+`ProfileService.effective_timezone` for time; anything that sends a Telegram message runs
+in the bot's event loop (JobQueue), not in the API thread's worker; render task/memory
+text in the Mini App only through `escHtml`.
 
 - Contact memory is keyed by the contact's `user_id`, not the owner's ID.
 - Genuine owner messages use `authored_by="owner"`; generated drafts must not

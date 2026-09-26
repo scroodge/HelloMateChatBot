@@ -22,8 +22,10 @@ in [BORROWED_SOLUTIONS.md](BORROWED_SOLUTIONS.md). Before starting a WI read the
 and agentmemory; after any state change update both (rules in the backlog).
 
 Dependency order: P0 → P1 (WI-1.1 first) → P3 (WI-3.1 first). P2 and P1 are parallel.
-The first shippable milestone is **M1 = P0 + WI-1.1 + P3 (WI-3.1–3.5)**: local model,
-reminders with follow-up.
+The first shippable milestone is **M1 (trimmed after the 2026-09-26 review)**: WI-0.1
+(short form), WI-0.2, WI-1.1, WI-3.1 … WI-3.5, WI-3.9 (voice dictation) and WI-3.11
+(backoff, pause): local model, reminders with reliable follow-up. M1 deliberately has no
+memory, no autonomy levels and no risk classes; those come when they have a user.
 
 ---
 
@@ -31,7 +33,11 @@ reminders with follow-up.
 
 ### WI-0.1 Gap table
 Read `memory_service`, `contact_facts_service`, `summary_service`, `recall_service`,
-`rag_service`, `assistant_service`, `background_worker`, `settings_service`.
+`rag_service`, `assistant_service`, `background_worker`, `settings_service`, plus the
+existing assistant-like features: greeting rules/jobs, mood entries, `/remember` notes
+(rag documents), weather. Check how assistant rows are isolated (negative key) and which
+queries or statistics would leak them; propose structural isolation (ARCHITECTURE §2.7).
+For M1 only the provider/task-relevant parts are required (short form).
 Write `docs/assistant/BASELINE.md`: for each borrowed idea (write-time memory filter,
 similarity conflict resolution, permanent/transient facts, history search, re-embed
 command, diagnostics) mark **exists / partial / missing** with file references.
@@ -46,6 +52,19 @@ add a provider test with a mocked HTTP transport. Acceptance: documented base UR
 ### WI-0.3 Baseline runs
 Run the full test suite and the Eval Lab fixture run; record pre-existing failures.
 Acceptance: results in BASELINE.md, no code change.
+
+### WI-0.4 Attribution decision
+Only if Syne code or prompt text will be copied (BORROWED_SOLUTIONS §1, §5): check the
+HelloMate repository license, add a `NOTICE` entry and file headers as Apache-2.0 requires,
+and log each copy. Default: reimplement algorithms, copy nothing. Acceptance: decision
+recorded; copy log stays empty or complete.
+
+### WI-0.5 Verify README-only borrowed items
+Read in Syne: `tools/history.py`, `cli/cmd_repair.py`, `cli/cmd_memory.py`,
+`shell_guard.py`, `tools/fetch_url.py`, `tools/loop_detection.py`; in Mitra: `mcp_manager.py`,
+`letta_tools/mcp_bridge_tool.py`. Update BORROWED_SOLUTIONS rows S9–S12 and M6 from
+`[README]` to `[source]` with what was actually found. Acceptance: no `[README]` label left
+for items scheduled in Phases 1–5, or the item is dropped.
 
 ---
 
@@ -133,14 +152,20 @@ Acceptance: interrupted run resumes; dimension change handled; test with fake em
 ### WI-3.1 Task storage and service
 Table `assistant_tasks` (ARCHITECTURE §4), repository, `TaskService`:
 `create/list/get/update/complete/snooze/drop`, recurrence next-occurrence calculation,
-owner timezone conversion (from `user_profiles.timezone`, UTC in storage).
+owner timezone conversion via `ProfileService.effective_timezone(owner_id)` (UTC in
+storage). Tasks are **owner-level** (work with no active assistant profile) and **per owner**
+(`admin_user_ids` may hold several admins). Completing a recurring occurrence writes an
+`assistant_task_runs` row (WI-3.12) and schedules the next one.
 Acceptance: lifecycle and recurrence tests on a fixed clock, incl. DST boundaries;
 migration upgrade test; owner isolation.
 
 ### WI-3.2 Commands and buttons
 `app/handlers/tasks.py`: `/task add <when> <title>`, `/tasks` (today/overdue/all),
 `/task done|drop|snooze <id>`; inline buttons `task:done|snooze|drop`. Owner-only.
-Deterministic time parser in `assistant_task_service` (ru/en) with ambiguity → ask.
+Time parsing: evaluate a library first (for example `dateparser`, which supports Russian)
+against a synthetic ru/en case table before writing a hand-rolled grammar; keep a strict
+fallback for simple forms; ambiguity → ask; always echo the resolved local date and time
+for confirmation. Commands work with no active assistant profile.
 Register handlers in `app/main.py`; route callbacks in `callbacks.py`.
 Acceptance: parser table tests (`18:00`, `завтра 9:30`, `через 2 часа`, `в пятницу`),
 callback tests, non-owner rejected, private chat only (ignore business updates like
@@ -153,16 +178,19 @@ Acceptance: never writes without confirmation; malformed LLM JSON falls back to 
 clarifying question; covered with a fake LLM.
 
 ### WI-3.4 Action model, executor and log
-`assistant_actions.py`: frozen `Action` dataclasses, risk classes, `ActionExecutor`
-(autonomy policy, quiet hours, daily cap, attempt cap, conditional claim update, logging to
-`assistant_action_log`). Table + repository + migration.
-Acceptance: policy matrix tests, cap/quiet-hours suppression logged with reasons,
-concurrent claim test (two executors, one notification).
+`assistant_actions.py`: frozen `Action` dataclasses and `ActionExecutor` (quiet hours,
+daily cap, attempt cap, lease before send, confirmation after send, retry with backoff on
+failure, logging to `assistant_action_log`). Risk classes and the autonomy policy are **not**
+part of M1 (added in Phase 4). Table + repository + migration.
+Acceptance: cap/quiet-hours suppression logged with reasons; concurrent lease test (two
+executors, one notification); failed send leaves `attempts` unchanged and is retried; a
+crash between send and confirmation yields at most one duplicate, never a lost reminder.
 
 ### WI-3.5 Heartbeat tick
 `assistant_heartbeat_service.py` with `Decider` protocol and `RuleDecider` (ARCHITECTURE
-§5.2). `app/jobs/assistant_jobs.py` registers a 60 s `JobQueue` job (guard for
-`job_queue is None` like greetings; `max_instances=1`, `coalesce=True`). Sends via
+§5.2), looping over the owners that have open tasks. `app/jobs/assistant_jobs.py` registers a
+60 s `JobQueue` job (guard for `job_queue is None` like greetings; pass
+`job_kwargs={"max_instances": 1, "coalesce": True}`). Sends via
 `context.bot`; writes `assistant_heartbeat_last_tick`. Optional LLM wording is behind
 a setting and falls back to templated text on any error.
 Acceptance: table-driven `RuleDecider` tests; downtime-storm digest; tick survives an
@@ -180,12 +208,59 @@ Table `assistant_directives`, service, `/assistant directive add|list|del`, Mini
 Active directives compiled into context (WI-1.2); goals/standing instructions listed in
 the heartbeat context for later deciders. Acceptance: limits enforced; isolation per profile.
 
-### WI-3.8 Contact-derived signals (optional, off by default)
-Read-only signal interface (aggregate facts only) and provider-locality guard from
-ARCHITECTURE §7. Acceptance: refuses when provider non-local and opt-in absent; test that
-no contact message text can cross the interface.
+### WI-3.8 Commitment proposals and contact-derived signals (off by default)
+The bridge between the pillars (ARCHITECTURE §7). A contact-side service extracts promises
+from **owner-authored** messages only (`authored_by="owner"`) and creates a proposal for
+the owner ("Create task: send the document to Anna, tomorrow?" with a button); the assistant
+receives only approved tasks (`source="proposal"`, `origin_ref` to the proposal). Also a
+read-only signal interface (aggregate facts: days since last reply, next birthday) with
+the provider-locality guard. Optional draft preparation for a nudge goes to the Suggest
+Inbox as a draft, never sent automatically.
+Acceptance: contact-authored text never creates a task; proposals need owner approval and
+show provenance; signals refuse when the provider is non-local without opt-in; no contact
+message text crosses the signal interface; extraction is Eval-gated (contact pillar).
 
 ---
+
+### WI-3.9 Voice input for the assistant
+Owner voice notes are transcribed with the existing transcription path and routed like text:
+task capture (confirmation echo shows the transcript), or assistant chat when a profile is
+active. Acceptance: `voice.py` routes owner voice to the assistant service; non-owner voice
+is unaffected; transcription failure gives a clear message and creates nothing.
+
+### WI-3.10 Export, full delete and retention
+`/assistant export` (owner data as a file), `/assistant wipe` (tasks, memories, directives,
+action log, assistant history) with confirmation; retention job that prunes the action log
+and finished task runs after a configurable age. Acceptance: wipe leaves contact data intact.
+
+### WI-3.11 Backoff, auto-pause and `/pause`
+Ignored-notification streak, interval multiplication, pause after `N` ignores, `/pause
+<duration>`, `/resume`, one explanatory message on auto-pause (ARCHITECTURE §5.2).
+Acceptance: table-driven tests; paused owners get no pushes but `/tasks` still lists due items.
+
+### WI-3.12 Task run history
+`assistant_task_runs` for recurring tasks: per-occurrence outcome and notification count;
+`/tasks stats` and Mini App view (streaks, missed rate).
+
+### WI-3.13 Unify existing features with the assistant
+Scope from the WI-0.1 gap table: greeting rules and birthdays surfaced as tasks/proposals,
+mood entries as a journal the assistant can reference, `/remember` notes as assistant
+memory candidates (reuse before building `assistant_memories`), weather in daily digests.
+
+### WI-1.6 Assistant eval sets
+Synthetic ru/en cases for task parsing (dates, relative times, ambiguities, DST) and for the
+memory filter (store/skip); an offline runner beside Eval Lab reporting accuracy and
+failures. Acceptance: runs in CI without network; a regression drops the score visibly.
+
+### WI-2.3 Cloud budget guard
+Per-pillar usage from `generation_runs` token counts and a configurable price table; monthly
+cap `assistant_monthly_budget_usd`; on reaching it the assistant falls back to local or
+declines politely; usage shown in `/status` and Mini App.
+
+### WI-2.4 Local-model priority
+When contact and assistant share a local model, contact draft generation has priority
+(semaphore or priority queue in front of the assistant `LLMService`); measure added
+latency in a test with a fake slow provider.
 
 ## Phase 4 — Tools with consent (design detail deferred)
 
@@ -197,9 +272,13 @@ no contact message text can cross the interface.
 Write a detailed spec after M1 is used for a few weeks; requirements will be clearer.
 
 ## Phase 5 — Extensibility (deferred)
-MCP client bridge (per-server allowlist, every call through the Consent Gate), voice and
-document input for the assistant, autonomy levels 1–2 (LLM `Decider` proposing actions,
-offline evaluation from the action log before enabling).
+- WI-5.1 MCP client bridge. - WI-5.2 Autonomy levels 1–2. Details below.
+
+MCP client bridge (per-server allowlist, every call through the Consent Gate), document
+input for the assistant, streaming replies (Telegram Bot API 10.1 supports streamed text;
+PTB 22.8 fully supports 10.0, check the version first), autonomy levels 1–2 (LLM `Decider`
+proposing actions, offline evaluation from the action log before enabling). Voice input was
+moved to WI-3.9.
 
 ---
 
@@ -215,4 +294,6 @@ offline evaluation from the action log before enabling).
 ## Open decisions (defaults chosen, adjust in review)
 1. Follow-up: 30 min interval, 3 attempts, quiet hours 22:00–08:00, cap 20/day.
 2. Missed tasks do not carry over automatically; the end-of-day digest asks the owner.
-3. Contact-derived signals stay off until the owner enables them.
+3. Contact-derived signals and commitment proposals stay off until the owner enables them.
+4. Backoff: factor 2, auto-pause after 3 ignored notifications in a row.
+5. Cloud budget defaults to zero (local only) until the owner sets a cap.

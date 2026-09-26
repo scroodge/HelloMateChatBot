@@ -24,7 +24,9 @@ Statuses: `todo` · `in-progress` · `blocked` · `done` · `dropped`.
 ## Milestones
 
 - **M0 — Documentation and baseline:** P0 items.
-- **M1 — Local assistant with task follow-up:** P0 + WI-1.1 + WI-3.1 … WI-3.5.
+- **M1 — Local assistant with task follow-up (trimmed after review):** WI-0.1 (short), WI-0.2,
+  WI-1.1, WI-3.1 … WI-3.5, WI-3.9 (voice), WI-3.11 (pause/backoff). No autonomy levels,
+  no risk classes, no memory yet.
 - **M2 — Memory and observability:** WI-1.2 … WI-1.4, WI-2.x, WI-3.6, WI-3.7.
 - **M3 — Tools and extensions:** Phases 4–5.
 
@@ -34,7 +36,8 @@ Statuses: `todo` · `in-progress` · `blocked` · `done` · `dropped`.
 |---|---|---|---|---|---|---|---|
 | DOC-1 | ADRs 0001–0003, ARCHITECTURE, IMPLEMENTATION_SPEC, PLAN | P0 | done | — | — | 2026-09-26 | Uncommitted at time of writing |
 | DOC-2 | BORROWED_SOLUTIONS, BACKLOG, agent rules in AGENTS.md | P0 | done | DOC-1 | — | 2026-09-26 | Syne is Apache-2.0; Mitra has no license |
-| WI-0.1 | Gap table + ADR 0004 (memory storage choice) | P0 | todo | — | — | 2026-09-26 | Writes `BASELINE.md` |
+| DOC-3 | Apply plan-review fixes to docs (timezone, multi-owner, owner-level tasks, delivery, M1 scope) | P0 | done | DOC-2 | — | 2026-09-26 | Review findings in agentmemory |
+| WI-0.1 | Gap table + ADR 0004 (memory storage choice) | P0 | todo | — | — | 2026-09-26 | Writes `BASELINE.md`; must also cover greetings, mood, `/remember` (rag notes), weather, and structural isolation of assistant rows |
 | WI-0.2 | OpenRouter/OpenAI-compatible URL check | P0 | todo | — | — | 2026-09-26 | |
 | WI-0.3 | Baseline test + Eval Lab run | P0 | todo | — | — | 2026-09-26 | |
 | WI-0.4 | Attribution decision (NOTICE file, repo license check) | P0 | todo | — | — | 2026-09-26 | Needed only if Syne code is copied |
@@ -53,7 +56,15 @@ Statuses: `todo` · `in-progress` · `blocked` · `done` · `dropped`.
 | WI-3.5 | Heartbeat tick (RuleDecider) | P3 | todo | WI-3.4 | — | 2026-09-26 | Runs in bot JobQueue |
 | WI-3.6 | Mini App: Tasks and Activity | P3 | todo | WI-3.4 | — | 2026-09-26 | |
 | WI-3.7 | Directives (with goal priority) | P3 | todo | WI-1.2 | — | 2026-09-26 | |
-| WI-3.8 | Contact-derived signals (off by default) | P3 | todo | WI-3.5 | — | 2026-09-26 | |
+| WI-3.8 | Commitment proposals from owner-authored messages + derived signals (off by default) | P3 | todo | WI-3.5 | — | 2026-09-26 | Bridge between pillars; contact text never creates tasks directly |
+| WI-3.9 | Voice input for the assistant (dictate tasks) | P3 | todo | WI-3.2 | — | 2026-09-26 | `voice.py` has no assistant routing today; moved up from Phase 5 |
+| WI-3.10 | Export, full delete and retention of assistant data | P3 | todo | WI-3.4 | — | 2026-09-26 | Action-log pruning included |
+| WI-3.11 | Backoff on ignored notifications, auto-pause, `/pause` `/resume` | P3 | todo | WI-3.5 | — | 2026-09-26 | Part of M1 |
+| WI-3.12 | Task run history (recurring series, statistics) | P3 | todo | WI-3.1 | — | 2026-09-26 | `assistant_task_runs` |
+| WI-3.13 | Unify greetings, mood and notes with the assistant | P3 | todo | WI-0.1 | — | 2026-09-26 | Scope decided by the WI-0.1 gap table |
+| WI-1.6 | Assistant eval sets (task parsing ru/en, memory filter) | P1 | todo | WI-0.3 | — | 2026-09-26 | Synthetic, offline, alongside Eval Lab |
+| WI-2.3 | Per-pillar cloud budget guard and usage view | P2 | todo | WI-1.1 | — | 2026-09-26 | Uses `generation_runs` token counts |
+| WI-2.4 | Local-model priority for contact drafts over assistant calls | P2 | todo | WI-1.1 | — | 2026-09-26 | Shared Ollama contention |
 | WI-4.1 | Tool registry | P4 | todo | WI-3.4 | — | 2026-09-26 | Spec after M1 use |
 | WI-4.2 | Consent Gate | P4 | todo | WI-4.1 | — | 2026-09-26 | BORROWED S8 |
 | WI-4.3 | Read-only tools (search, fetch, notes) | P4 | todo | WI-4.2 | — | 2026-09-26 | |
@@ -63,3 +74,5 @@ Statuses: `todo` · `in-progress` · `blocked` · `done` · `dropped`.
 ## Change log
 
 - 2026-09-26: backlog created; DOC-1, DOC-2 completed.
+- 2026-09-26: plan review applied (DOC-3): docs corrected; M1 trimmed; added WI-1.6, WI-2.3,
+  WI-2.4, WI-3.9 … WI-3.13; WI-3.8 redefined as commitment proposals; voice moved from P5 to P3.

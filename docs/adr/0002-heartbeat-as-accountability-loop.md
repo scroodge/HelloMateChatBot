@@ -1,6 +1,7 @@
 # 0002. Heartbeat is a deterministic-first accountability loop with a decision seam
 
-Status: accepted (2026-09-26)
+Status: accepted (2026-09-26); amended 2026-09-26 after plan review (delivery semantics,
+backoff and pause, reduced M1 scope)
 
 ## Context
 
@@ -25,7 +26,15 @@ autonomous thinking later.
    confirms with a button, `2` LLM may execute low-risk action types on its own.
    Levels 1–2 are not built in the first release; the setting and seam exist.
 6. Guardrails apply at every level: owner-only recipient, quiet hours, daily notification
-   cap, per-task attempt cap, storm protection after downtime (collapse into a digest).
+   cap, per-task attempt cap, storm protection after downtime (collapse into a digest),
+   backoff when notifications are ignored, automatic pause after repeated ignores and a
+   manual `/pause` (market evidence: ChatGPT retired the model-inferred Pulse in favor of
+   explicit, user-defined scheduled tasks that pause when the user is inactive).
+7. Delivery is **at-least-once**: a lease is taken before sending, attempts are counted
+   only after a confirmed send, and a failed send is retried with backoff. A rare duplicate
+   is acceptable; a silently lost reminder is not.
+8. First release scope: typed actions, one executor and the log exist; autonomy levels and
+   risk classes are introduced with the Consent Gate in Phase 4, when they have a use.
 
 ## Consequences
 
@@ -34,5 +43,8 @@ autonomous thinking later.
   level 1; executor, log and UI stay unchanged.
 - Every decision is recorded (context digest, chosen actions, rationale), which later
   supplies data to evaluate an LLM decider offline before it may act.
-- The tick must be idempotent: the database is the source of truth and a claim on
-  `next_check_at` prevents duplicate notifications when ticks overlap or restart.
+- The database is the source of truth. A short lease on `next_check_at` prevents parallel
+  ticks or a second bot instance from sending simultaneously; confirmation of the send, not
+  the lease, advances the follow-up state (see ARCHITECTURE 5.2).
+- Ticks are per owner (several admins are possible) and never require an active assistant
+  profile.

@@ -61,3 +61,7 @@ _Avoid_: Permission prompt
 **Contact-derived signal**:
 An aggregate fact about a contact (for example days since last reply) offered to the assistant instead of message text. Off by default.
 _Avoid_: Contact data access
+
+**Commitment proposal**:
+A suggested task extracted from the owner's own messages in a contact chat (for example "I'll send it tomorrow"). It becomes a task only after the owner approves; contact-authored text never creates tasks.
+_Avoid_: Auto-created task, contact request
