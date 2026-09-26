@@ -84,3 +84,18 @@ zone that has DST (for example `Europe/Berlin`), because Minsk has none.
 - Clock 08:30, "в 9" → today 09:00; clock 21:00, "в 9" → tomorrow 09:00 (R1, R2).
 - Fallback guard: residue "1" or "18" without colon, month word or unit is rejected (ADR 0004).
 - Spring-forward and fall-back days with an injected DST zone (R9).
+
+## Silent failures found while implementing WI-3.2 (all covered by tests)
+
+Each of these first produced a confident wrong answer and now resolves correctly or asks:
+
+- "3 октября 2026" left "2026" in the title; the year is now part of the date (also "Oct 3rd 2026").
+- "2026-10-03 10:00" took only the time (tomorrow 10:00) and left the date in the title; ISO dates are
+  now read, and any unread date-like token (`10/03`, `2026-10-03`) beside a readable time asks
+  instead of guessing.
+- "через 1.5 часа" was read as 1 May; a numeric date after "через"/"in" or before a unit is rejected.
+- "послепослезавтра" matched "послезавтра" inside the word; keywords need word boundaries.
+- `remind me tomorrow` lost "to" from "tomorrow" (trigger regex needs a word boundary).
+- "в следующий вторник" left "в следующий" in the title.
+- Numeric dates `дд.мм` and `дд.мм.гггг` are read by the grammar (day first); `dateparser` cannot read
+  `03.10` and reads `10/03` month-first, so slash dates are always asked about.

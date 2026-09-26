@@ -10,6 +10,7 @@ from telegram.ext import ContextTypes
 from app.auth.admin import is_admin
 from app.handlers.helpers import is_business_update
 from app.handlers.incoming import handle_incoming_text
+from app.handlers.tasks import consume_pending_input
 from app.services.assistant_service import AssistantService
 from app.services.settings_service import SettingsService
 
@@ -28,6 +29,11 @@ async def private_text_message(update: Update, context: ContextTypes.DEFAULT_TYP
 
     user_id = update.effective_user.id
     message_text = update.effective_message.text or ""
+
+    # A pending task question ("when?", "what?", "edit") takes the owner's next message before
+    # any assistant or contact routing, so an answer never reaches the contact pipeline.
+    if await consume_pending_input(update, context):
+        return
 
     # Owner personal-assistant mode: when the owner has an active assistant
     # profile, their direct messages are answered by that assistant (isolated

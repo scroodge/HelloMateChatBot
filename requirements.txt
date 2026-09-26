@@ -10,3 +10,4 @@ black~=25.1
 ruff~=0.13
 pytest~=8.4
 pytest-asyncio~=1.1
+dateparser~=1.4

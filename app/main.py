@@ -50,9 +50,13 @@ from app.handlers.commands import (
 )
 from app.handlers.messages import private_text_message
 from app.handlers.mood import mood_command, mood_history_command
+from app.handlers.tasks import cancel_command, task_command, tasks_command
 from app.handlers.voice import private_voice_message
 from app.jobs.greeting_jobs import register_greeting_jobs
 from app.services.assistant_service import AssistantService
+from app.services.assistant_settings import AssistantSettings, SystemClock
+from app.services.assistant_task_capture import AssistantTaskCapture, TaskCaptureStore
+from app.services.assistant_task_service import AssistantTaskService
 from app.services.business_service import BusinessService
 from app.services.contact_facts_service import ContactFactsService
 from app.services.conversation_starter_service import ConversationStarterService
@@ -180,6 +184,19 @@ def build_application(config: Config, database: Database, processing_status_serv
         settings_service=settings_service,
         enabled=config.ai_replies_enabled,
     )
+    assistant_clock = SystemClock()
+    assistant_settings = AssistantSettings(settings_service)
+    assistant_task_service = AssistantTaskService(
+        repository=database.assistant_tasks,
+        settings=assistant_settings,
+        profile_service=profile_service,
+        clock=assistant_clock,
+    )
+    assistant_task_capture = AssistantTaskCapture(
+        store=TaskCaptureStore(assistant_clock),
+        tasks=assistant_task_service,
+        settings=assistant_settings,
+    )
     recall_service = RecallService(
         memory_service=memory_service,
         embedding_service=embedding_service,
@@ -235,6 +252,8 @@ def build_application(config: Config, database: Database, processing_status_serv
     application.bot_data["owner_reply_pairing_service"] = owner_reply_pairing_service
     application.bot_data["processing_status_service"] = processing_status_service
     application.bot_data["assistant_service"] = assistant_service
+    application.bot_data["assistant_task_service"] = assistant_task_service
+    application.bot_data["assistant_task_capture"] = assistant_task_capture
     application.bot_data["reply_service"] = reply_service
     application.bot_data["persona_service"] = persona_service
     application.bot_data["event_service"] = event_service
@@ -294,6 +313,9 @@ def build_application(config: Config, database: Database, processing_status_serv
     application.add_handler(CommandHandler("getpersona", getpersona_command, filters=private_chat))
     application.add_handler(CommandHandler("userinfo", userinfo_command, filters=private_chat))
     application.add_handler(CommandHandler("assistant", assistant_command, filters=private_chat))
+    application.add_handler(CommandHandler("task", task_command, filters=private_chat))
+    application.add_handler(CommandHandler("tasks", tasks_command, filters=private_chat))
+    application.add_handler(CommandHandler("cancel", cancel_command, filters=private_chat))
     application.add_handler(CallbackQueryHandler(callback_router))
     if config.business_mode_enabled:
         application.add_handler(BusinessConnectionHandler(business_connection_handler))

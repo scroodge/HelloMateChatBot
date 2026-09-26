@@ -143,7 +143,8 @@ sending them on assistant calls belongs to WI-1.1.
 
 ## F. Baseline runs (WI-0.3, 2026-09-26)
 
-Environment: local `.venv` on Python 3.10.13; Dockerfile and CI use Python 3.12.
+Environment: the baseline was taken on a local Python 3.10.13 `.venv`; Dockerfile, CI and the
+project target (ruff/black `py312`) use Python 3.12, and the `.venv` was recreated on 3.12 on 2026-09-26.
 
 | Check | Result |
 |---|---|
@@ -152,10 +153,12 @@ Environment: local `.venv` on Python 3.10.13; Dockerfile and CI use Python 3.12.
 | `ruff check .` (local ruff 0.15.17) | 25 errors, 13 auto-fixable: import order and E501 in `alembic/versions/*` and `.claude/preview_server.py` |
 | `black --check .` (local black 25.12.0) | 40 of 187 files would be reformatted |
 
-The lint results are pre-existing. `requirements.txt` pins `ruff~=0.13` and `black~=25.1`,
-and the local `.venv` has newer versions, so part of the noise is probably version drift. Confirm
-with the pinned versions (or the CI result) before treating it as real debt. Do not mass-reformat
-in an assistant PR; check only changed files.
+The lint results are pre-existing. They were measured with ruff 0.15.17 / black 25.12.0 on Python 3.10 and
+re-measured on 2026-09-26 in a Python 3.12 environment built from `requirements.txt` (ruff 0.16.9,
+black 25.12.0): the same 25 ruff errors and 40 black files. So this is existing debt, not version
+drift; CI runs `ruff check .` and `black --check .` on the whole tree, so check whether CI is red
+before assuming otherwise. Do not mass-reformat in an assistant PR; check only changed files
+(never run `ruff --fix` on a directory: it edits unrelated files).
 
 ## Tools check (2026-09-26)
 

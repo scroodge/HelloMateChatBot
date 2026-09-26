@@ -6,6 +6,7 @@ from telegram import Update
 from telegram.ext import ContextTypes
 
 from app.handlers.mood import mood_callback
+from app.handlers.tasks import task_callback
 
 
 async def callback_router(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -17,3 +18,5 @@ async def callback_router(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
     data = update.callback_query.data or ""
     if data.startswith("mood:"):
         await mood_callback(update, context)
+    elif data.startswith("task:"):
+        await task_callback(update, context)

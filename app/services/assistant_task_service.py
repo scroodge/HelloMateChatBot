@@ -13,13 +13,14 @@ and never by adding a ``timedelta`` to an aware local datetime.
 from __future__ import annotations
 
 import logging
-from datetime import UTC, date, datetime, time, timedelta
+from datetime import UTC, datetime, time, timedelta
 from typing import TYPE_CHECKING, Protocol
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from app.database.repositories.assistant_tasks import AssistantTasksRepository
 from app.models.assistant_task import TASK_SOURCES, AssistantTask
 from app.services.assistant_settings import AssistantSettings, Clock, SystemClock
+from app.services.assistant_time_grammar import local_to_utc
 
 if TYPE_CHECKING:
     from app.services.profile_service import ProfileService
@@ -60,12 +61,6 @@ def normalize_recurrence(value: str | None) -> str | None:
     if text.startswith("weekly:") and text[7:].upper() in WEEKDAYS:
         return f"weekly:{text[7:].upper()}"
     raise TaskError("Повтор: daily, weekdays или weekly:MON…SUN.")
-
-
-def local_to_utc(day: date, at: time, zone: ZoneInfo) -> datetime:
-    """Convert a local wall time to UTC. A time inside a DST gap moves forward, not back."""
-
-    return datetime.combine(day, at, tzinfo=zone).astimezone(UTC)
 
 
 def next_occurrence(recurrence: str, after: datetime, at: time, zone: ZoneInfo) -> datetime:
