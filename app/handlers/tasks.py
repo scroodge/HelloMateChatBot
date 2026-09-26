@@ -32,6 +32,7 @@ from app.services.assistant_time_grammar import (
     ASK_NIGHT,
     ASK_PAST,
     ASK_VAGUE,
+    strip_trigger,
 )
 
 logger = logging.getLogger(__name__)
@@ -313,6 +314,56 @@ async def consume_pending_input(update: Update, context: ContextTypes.DEFAULT_TY
     text, markup = render_view(capture, view, user.id, lang)
     await message.reply_text(text, reply_markup=markup)
     return True
+
+
+async def handle_trigger_text(update: Update, context: ContextTypes.DEFAULT_TYPE) -> bool:
+    """Start task capture when an owner's text begins with a trigger phrase (WI-3.3).
+
+    Triggers: ``напомни``, ``напомнить``, ``remind me``, ``задача:``, ``task:``. Runs before
+    assistant and contact routing, with or without an active assistant profile, and is gated by
+    ``assistant_task_triggers_enabled`` (not by ``ai_replies_enabled``). No LLM is involved and
+    nothing is stored before the owner confirms. Returns True when the text was consumed.
+    """
+
+    message = update.effective_message
+    user = update.effective_user
+    admin_ids = context.bot_data.get("admin_user_ids", set())
+    if message is None or user is None or not message.text or is_business_update(update):
+        return False
+    if not isinstance(admin_ids, set) or not is_admin(user.id, admin_ids):
+        return False
+    if not strip_trigger(message.text)[0]:
+        return False
+    services = _services(context)
+    if services is None:
+        return False
+    capture = services[1]
+    if not capture.settings.get_bool("assistant_task_triggers_enabled", user.id):
+        return False
+    lang = get_language(update, context)
+    view = capture.start(user.id, message.text, "chat")
+    text, markup = render_view(capture, view, user.id, lang)
+    await message.reply_text(text, reply_markup=markup)
+    return True
+
+
+async def note_owner_activity(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """Clear the "bot is blocked" flag on any update from an owner (message, command, callback).
+
+    A blocked owner cannot receive messages, so an update from them proves the block is gone.
+    Registered in group -1: it runs before the other handlers and never stops them.
+    """
+
+    user = update.effective_user
+    admin_ids = context.bot_data.get("admin_user_ids", set())
+    if user is None or not isinstance(admin_ids, set) or not is_admin(user.id, admin_ids):
+        return
+    services = _services(context)
+    if services is None:
+        return
+    settings = services[1].settings
+    if settings.get_bool("assistant_blocked", user.id):
+        settings.set("assistant_blocked", user.id, "0")
 
 
 # -- buttons ----------------------------------------------------------------------------

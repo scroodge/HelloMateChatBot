@@ -219,6 +219,8 @@ def test_default_time_and_relative_offsets_across_dst() -> None:
         ("task:report", True, "report"),
         ("задача отчёт", False, "задача отчёт"),  # needs the colon
         ("напоминание о встрече", False, "напоминание о встрече"),
+        ("напомнит ли он", False, "напомнит ли он"),  # a longer word is not the trigger
+        ("remind men", False, "remind men"),
     ],
 )
 def test_strip_trigger(text, matched, rest) -> None:

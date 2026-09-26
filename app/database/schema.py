@@ -468,6 +468,25 @@ assistant_tasks = Table(
     Index("idx_assistant_tasks_owner_due", "owner_id", "due_at"),
 )
 
+# One row per assistant event worth explaining: executed sends, deferrals, suppressions and
+# failures. NoOp ticks are not logged. ``created_at`` uses the UTC text format of ``utc_iso``.
+assistant_action_log = Table(
+    "assistant_action_log",
+    metadata,
+    Column("id", Integer, primary_key=True, autoincrement=True),
+    Column("owner_id", BigInteger, nullable=False),
+    Column("run_id", Text, nullable=False),
+    Column("kind", Text, nullable=False),
+    Column("task_id", Integer),
+    Column("action_type", Text, nullable=False),
+    Column("payload", Text),
+    Column("rationale", Text),
+    Column("outcome", Text, nullable=False),
+    Column("error", Text),
+    Column("created_at", Text, nullable=False),
+    Index("idx_assistant_action_log_owner_created", "owner_id", "created_at"),
+)
+
 fact_categories = Table(
     "fact_categories",
     metadata,

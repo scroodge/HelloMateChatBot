@@ -121,5 +121,14 @@
   "task_btn_done": "Done",
   "task_btn_snooze": "Snooze 1 h",
   "task_btn_drop": "Delete",
-  "task_not_configured": "Tasks are not configured."
+  "task_not_configured": "Tasks are not configured.",
+  "assistant.task.due": "⏰ Reminder #{id}: {title}",
+  "assistant.task.followup": "🔁 Reminding you again (#{id}): {title}",
+  "assistant.task.last": "❗ Last reminder (#{id}): {title}",
+  "assistant.task.digest_header": "📋 Tasks waiting: {count}",
+  "assistant.task.digest_line": "#{id} {title}",
+  "assistant.task.digest_more": "…and {count} more — /tasks",
+  "assistant.task.btn_snooze_15": "15 min",
+  "assistant.task.btn_snooze_60": "1 hour",
+  "assistant.task.btn_snooze_180": "3 hours"
 }

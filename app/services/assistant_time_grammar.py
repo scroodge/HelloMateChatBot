@@ -184,7 +184,8 @@ _PART_OF_DAY_RE = re.compile(
 _EN_BARE_PART = re.compile(r"(?<![\w])(morning|afternoon|evening)(?![\w])")
 
 _TRIGGER = re.compile(
-    r"^\s*(?:напомни(?:ть)?(?:\s+мне)?|remind\s+me(?:\s+to\b)?|задача\s*:|task\s*:)\s*[,:]?\s*",
+    r"^\s*(?:напомни(?:ть)?(?:\s+мне)?(?!\w)|remind\s+me(?:\s+to\b)?(?!\w)|задача\s*:|task\s*:)"
+    r"\s*[,:]?\s*",
     re.IGNORECASE,
 )
 _LEADING_CONNECTOR = re.compile(r"^(?:мне|to)\b\s*", re.IGNORECASE)

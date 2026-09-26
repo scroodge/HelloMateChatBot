@@ -16,6 +16,7 @@ from sqlalchemy import create_engine, event
 from sqlalchemy.engine import Engine
 
 from app.database.repositories.assistant import AssistantProfilesRepositoryImpl
+from app.database.repositories.assistant_action_log import AssistantActionLogRepositoryImpl
 from app.database.repositories.assistant_tasks import AssistantTasksRepositoryImpl
 from app.database.repositories.background_jobs import BackgroundJobsRepositoryImpl
 from app.database.repositories.business import BusinessRepositoryImpl
@@ -78,6 +79,7 @@ class Database:
         self.fact_categories = FactCategoriesRepositoryImpl(self)
         self.assistant_profiles = AssistantProfilesRepositoryImpl(self)
         self.assistant_tasks = AssistantTasksRepositoryImpl(self)
+        self.assistant_action_log = AssistantActionLogRepositoryImpl(self)
         self.greetings = GreetingRepositoryImpl(self)
         self.greeting_rules = GreetingRulesRepositoryImpl(self)
         self.settings = SettingsRepositoryImpl(self)

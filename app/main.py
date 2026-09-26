@@ -6,12 +6,14 @@ import logging
 import threading
 
 import uvicorn
+from telegram import Update
 from telegram.ext import (
     ApplicationBuilder,
     BusinessConnectionHandler,
     CallbackQueryHandler,
     CommandHandler,
     MessageHandler,
+    TypeHandler,
     filters,
 )
 
@@ -50,9 +52,17 @@ from app.handlers.commands import (
 )
 from app.handlers.messages import private_text_message
 from app.handlers.mood import mood_command, mood_history_command
-from app.handlers.tasks import cancel_command, task_command, tasks_command
+from app.handlers.tasks import (
+    cancel_command,
+    note_owner_activity,
+    task_command,
+    tasks_command,
+)
 from app.handlers.voice import private_voice_message
+from app.jobs.assistant_jobs import TelegramNotifier, register_assistant_jobs
 from app.jobs.greeting_jobs import register_greeting_jobs
+from app.services.assistant_actions import ActionExecutor
+from app.services.assistant_heartbeat_service import AssistantHeartbeatService, RuleDecider
 from app.services.assistant_service import AssistantService
 from app.services.assistant_settings import AssistantSettings, SystemClock
 from app.services.assistant_task_capture import AssistantTaskCapture, TaskCaptureStore
@@ -232,6 +242,22 @@ def build_application(config: Config, database: Database, processing_status_serv
     )
 
     application = ApplicationBuilder().token(config.bot_token).build()
+    assistant_executor = ActionExecutor(
+        tasks=assistant_task_service,
+        action_log=database.assistant_action_log,
+        notifier=TelegramNotifier(application),
+        settings=assistant_settings,
+        clock=assistant_clock,
+    )
+    assistant_heartbeat_service = AssistantHeartbeatService(
+        tasks=assistant_task_service,
+        executor=assistant_executor,
+        decider=RuleDecider(assistant_task_service),
+        settings=assistant_settings,
+        settings_service=settings_service,
+        admin_user_ids=config.admin_user_ids,
+        clock=assistant_clock,
+    )
     application.bot_data["greeting_service"] = greeting_service
     application.bot_data["greeting_rules_service"] = greeting_rules_service
     application.bot_data["settings_service"] = settings_service
@@ -254,6 +280,7 @@ def build_application(config: Config, database: Database, processing_status_serv
     application.bot_data["assistant_service"] = assistant_service
     application.bot_data["assistant_task_service"] = assistant_task_service
     application.bot_data["assistant_task_capture"] = assistant_task_capture
+    application.bot_data["assistant_heartbeat_service"] = assistant_heartbeat_service
     application.bot_data["reply_service"] = reply_service
     application.bot_data["persona_service"] = persona_service
     application.bot_data["event_service"] = event_service
@@ -269,6 +296,9 @@ def build_application(config: Config, database: Database, processing_status_serv
     application.bot_data["business_mode_enabled"] = config.business_mode_enabled
 
     private_chat = filters.ChatType.PRIVATE
+    # Any update from the owner proves the bot is not blocked: clear the flag (group -1 runs first
+    # and does not stop the other handlers).
+    application.add_handler(TypeHandler(Update, note_owner_activity), group=-1)
     application.add_handler(CommandHandler("start", start, filters=private_chat))
     application.add_handler(CommandHandler("help", help_command, filters=private_chat))
     application.add_handler(CommandHandler("about", about, filters=private_chat))
@@ -328,6 +358,7 @@ def build_application(config: Config, database: Database, processing_status_serv
     application.add_handler(MessageHandler(private_chat & filters.VOICE, private_voice_message))
 
     register_greeting_jobs(application, config)
+    register_assistant_jobs(application)
     return application
 
 

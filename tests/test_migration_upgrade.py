@@ -14,7 +14,12 @@ from alembic.config import Config
 from sqlalchemy import create_engine, insert, inspect, select
 
 from alembic import command
-from app.database.schema import assistant_profiles, assistant_tasks, metadata
+from app.database.schema import (
+    assistant_action_log,
+    assistant_profiles,
+    assistant_tasks,
+    metadata,
+)
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 
@@ -50,7 +55,7 @@ def test_assistant_tasks_migration_keeps_existing_rows(tmp_path: Path) -> None:
             )
         )
 
-    upgrade_from(url, "99aabbccdde0", ["assistant_tasks"], seed)
+    upgrade_from(url, "99aabbccdde0", ["assistant_tasks", "assistant_action_log"], seed)
 
     engine = create_engine(url)
     inspector = inspect(engine)
@@ -76,4 +81,36 @@ def test_assistant_tasks_migration_keeps_existing_rows(tmp_path: Path) -> None:
                 updated_at="2026-06-01T12:00:00+00:00",
             )
         )
+    engine.dispose()
+
+
+def test_action_log_migration_keeps_existing_tasks(tmp_path: Path) -> None:
+    """The second assistant revision, applied on top of a database that already has tasks."""
+
+    url = f"sqlite:///{tmp_path / 'upgrade_log.db'}"
+
+    def seed(conn) -> None:
+        conn.execute(
+            insert(assistant_tasks).values(
+                owner_id=100000001,
+                title="существующая задача",
+                status="open",
+                attempts=0,
+                failure_count=0,
+                source="command",
+                created_at="2026-06-01T12:00:00+00:00",
+                updated_at="2026-06-01T12:00:00+00:00",
+            )
+        )
+
+    upgrade_from(url, "aabbccddeef1", ["assistant_action_log"], seed)
+
+    engine = create_engine(url)
+    inspector = inspect(engine)
+    columns = {column["name"] for column in inspector.get_columns("assistant_action_log")}
+    assert columns == {column.name for column in assistant_action_log.columns}
+    indexes = {index["name"] for index in inspector.get_indexes("assistant_action_log")}
+    assert "idx_assistant_action_log_owner_created" in indexes
+    with engine.connect() as conn:
+        assert conn.execute(select(assistant_tasks.c.title)).scalar_one() == "существующая задача"
     engine.dispose()

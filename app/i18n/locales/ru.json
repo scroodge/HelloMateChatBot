@@ -121,5 +121,14 @@
   "task_btn_done": "Готово",
   "task_btn_snooze": "Отложить на час",
   "task_btn_drop": "Удалить",
-  "task_not_configured": "Задачи не сконфигурированы."
+  "task_not_configured": "Задачи не сконфигурированы.",
+  "assistant.task.due": "⏰ Напоминание #{id}: {title}",
+  "assistant.task.followup": "🔁 Напоминаю ещё раз (#{id}): {title}",
+  "assistant.task.last": "❗ Последнее напоминание (#{id}): {title}",
+  "assistant.task.digest_header": "📋 Накопилось задач: {count}",
+  "assistant.task.digest_line": "#{id} {title}",
+  "assistant.task.digest_more": "…и ещё {count} — /tasks",
+  "assistant.task.btn_snooze_15": "15 мин",
+  "assistant.task.btn_snooze_60": "1 час",
+  "assistant.task.btn_snooze_180": "3 часа"
 }

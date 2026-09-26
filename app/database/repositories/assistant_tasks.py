@@ -11,7 +11,7 @@ from collections.abc import Mapping
 from datetime import datetime
 from typing import TYPE_CHECKING, Any
 
-from sqlalchemy import insert, select, update
+from sqlalchemy import insert, or_, select, update
 
 from app.database.schema import assistant_tasks
 from app.database.util import parse_utc_iso, utc_iso
@@ -67,6 +67,25 @@ class AssistantTasksRepository:
         *,
         now: datetime,
     ) -> int:
+        raise NotImplementedError
+
+    def select_due(self, owner_id: int, now: datetime, *, limit: int = 100) -> list[AssistantTask]:
+        raise NotImplementedError
+
+    def owners_with_due(self, now: datetime) -> list[int]:
+        raise NotImplementedError
+
+    def try_lease(
+        self,
+        task_id: int,
+        seen_next_check_at: datetime,
+        now: datetime,
+        lease_until: datetime,
+        token: str,
+    ) -> int:
+        raise NotImplementedError
+
+    def defer_many(self, task_ids: list[int], until: datetime, now: datetime) -> int:
         raise NotImplementedError
 
 
@@ -128,4 +147,78 @@ class AssistantTasksRepositoryImpl(AssistantTasksRepository):
         with self._db.engine.begin() as conn:
             return conn.execute(
                 update(assistant_tasks).where(*conditions).values(**changes)
+            ).rowcount
+
+    # -- scheduling (docs/assistant/ARCHITECTURE.md section 5.2) -------------------------------
+
+    @staticmethod
+    def _selectable(now: datetime):
+        """The one selection rule: open, scheduled, due, and not held by a live lease."""
+
+        return (
+            assistant_tasks.c.status == "open",
+            assistant_tasks.c.next_check_at.is_not(None),
+            assistant_tasks.c.next_check_at <= utc_iso(now),
+            or_(
+                assistant_tasks.c.lease_until.is_(None),
+                assistant_tasks.c.lease_until <= utc_iso(now),
+            ),
+        )
+
+    def select_due(self, owner_id: int, now: datetime, *, limit: int = 100) -> list[AssistantTask]:
+        with self._db.engine.connect() as conn:
+            rows = conn.execute(
+                select(assistant_tasks)
+                .where(assistant_tasks.c.owner_id == owner_id, *self._selectable(now))
+                .order_by(assistant_tasks.c.next_check_at, assistant_tasks.c.id)
+                .limit(limit)
+            ).fetchall()
+        return [_row_to_task(row) for row in rows]
+
+    def owners_with_due(self, now: datetime) -> list[int]:
+        with self._db.engine.connect() as conn:
+            rows = conn.execute(
+                select(assistant_tasks.c.owner_id).where(*self._selectable(now)).distinct()
+            ).fetchall()
+        return [int(row.owner_id) for row in rows]
+
+    def try_lease(
+        self,
+        task_id: int,
+        seen_next_check_at: datetime,
+        now: datetime,
+        lease_until: datetime,
+        token: str,
+    ) -> int:
+        """Take the task for one send. Matches 0 rows when it changed or is already leased."""
+
+        with self._db.engine.begin() as conn:
+            return conn.execute(
+                update(assistant_tasks)
+                .where(
+                    assistant_tasks.c.id == task_id,
+                    assistant_tasks.c.status == "open",
+                    assistant_tasks.c.next_check_at == utc_iso(seen_next_check_at),
+                    or_(
+                        assistant_tasks.c.lease_until.is_(None),
+                        assistant_tasks.c.lease_until <= utc_iso(now),
+                    ),
+                )
+                .values(
+                    lease_until=utc_iso(lease_until),
+                    lease_token=token,
+                    updated_at=utc_iso(now),
+                )
+            ).rowcount
+
+    def defer_many(self, task_ids: list[int], until: datetime, now: datetime) -> int:
+        """Move ``next_check_at`` of due, unleased open tasks to ``until`` in one statement."""
+
+        if not task_ids:
+            return 0
+        with self._db.engine.begin() as conn:
+            return conn.execute(
+                update(assistant_tasks)
+                .where(assistant_tasks.c.id.in_(task_ids), *self._selectable(now))
+                .values(next_check_at=utc_iso(until), updated_at=utc_iso(now))
             ).rowcount

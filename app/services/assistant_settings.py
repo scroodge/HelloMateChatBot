@@ -33,6 +33,7 @@ DEFAULTS: dict[str, str] = {
     "assistant_last_deferral": "",
     "assistant_ignored_streak": "0",
     "assistant_last_digest_date": "",
+    "assistant_last_probe": "",  # when a send to a blocked owner was last attempted
 }
 
 
@@ -100,6 +101,20 @@ class AssistantSettings:
         except ValueError:
             self._warn(key, raw)
             return parse_hhmm(DEFAULTS[key])
+
+    def get_time_range(self, key: str, owner_id: int) -> tuple[time, time] | None:
+        """Parse ``HH:MM-HH:MM``. An empty value means "off" (None); invalid means the default."""
+
+        raw = self.get_str(key, owner_id).strip()
+        if not raw:
+            return None
+        try:
+            start, end = raw.split("-")
+            return parse_hhmm(start), parse_hhmm(end)
+        except ValueError:
+            self._warn(key, raw)
+            start, end = DEFAULTS[key].split("-")
+            return parse_hhmm(start), parse_hhmm(end)
 
     def _warn(self, key: str, raw: str) -> None:
         if (key, raw) not in self._warned:

@@ -446,3 +446,121 @@ def test_task_strings_exist_in_both_locales_with_matching_placeholders() -> None
     for key in keys:
         assert re.findall(r"\{(\w+)\}", ru[key]) == re.findall(r"\{(\w+)\}", en[key]), key
     assert "/task" in ru["help_message"] and "/task" in en["help_message"]
+
+
+# -- trigger phrases (WI-3.3) --------------------------------------------------------------
+
+
+async def route(context, update):
+    with patch.object(messages_handler, "handle_incoming_text", new=AsyncMock()) as pipeline:
+        await messages_handler.private_text_message(update, context)
+    return pipeline
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "text",
+    [
+        "напомни завтра в 18:00 позвонить маме",
+        "Напомнить завтра в 18:00 позвонить маме",
+        "remind me tomorrow at 6pm to call mom",
+        "задача: завтра в 18:00 позвонить маме",
+        "task: tomorrow 18:00 call mom",
+    ],
+)
+async def test_trigger_phrases_start_capture_and_never_reach_the_contact_pipeline(
+    env, text
+) -> None:
+    context, tasks, _, _ = env
+    update = make_update(OWNER, text)
+    pipeline = await route(context, update)
+    pipeline.assert_not_awaited()
+    reply, markup = reply_of(update)
+    assert "воскресенье, 27 сентября, 18:00" in reply
+    assert [d.split(":")[1] for d in callback_data(markup)] == ["ok", "edit", "no"]
+    assert tasks.list_tasks(OWNER) == []  # never writes without confirmation
+
+
+@pytest.mark.asyncio
+async def test_a_confirmed_trigger_task_has_source_chat(env) -> None:
+    context, tasks, _, _ = env
+    update = make_update(OWNER, "напомни завтра в 18:00 позвонить маме")
+    await messages_handler.private_text_message(update, context)
+    ok = next(d for d in callback_data(reply_of(update)[1]) if d.startswith("task:ok:"))
+    await callback_router(make_callback(OWNER, ok), context)
+    (task,) = tasks.list_tasks(OWNER)
+    assert (task.title, task.source) == ("позвонить маме", "chat")
+
+
+@pytest.mark.asyncio
+async def test_a_trigger_without_a_time_asks_when(env) -> None:
+    context, _, capture, _ = env
+    update = make_update(OWNER, "напомни купить хлеб")
+    await route(context, update)
+    assert "Когда напомнить" in reply_of(update)[0] and capture.has_pending(OWNER)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "text", ["просто привет", "напоминание о встрече", "задача выполнена", "remind"]
+)
+async def test_text_that_only_resembles_a_trigger_routes_as_before(env, text) -> None:
+    context, _, _, _ = env
+    update = make_update(OWNER, text)
+    pipeline = await route(context, update)
+    pipeline.assert_awaited_once()
+    update.effective_message.reply_text.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_the_setting_turns_triggers_off(env) -> None:
+    context, _, capture, _ = env
+    capture.settings.set("assistant_task_triggers_enabled", OWNER, "0")
+    update = make_update(OWNER, "напомни завтра в 18:00 позвонить маме")
+    pipeline = await route(context, update)
+    pipeline.assert_awaited_once()  # back to today's routing
+    # The setting is per owner: the second admin still gets capture.
+    other = make_update(SECOND_ADMIN, "напомни завтра в 18:00 позвонить маме")
+    assert (await route(context, other)).await_count == 0
+
+
+@pytest.mark.asyncio
+async def test_a_non_admin_trigger_text_is_ordinary_contact_text(env) -> None:
+    context, _, capture, _ = env
+    update = make_update(STRANGER, "напомни завтра в 18:00 позвонить маме")
+    pipeline = await route(context, update)
+    pipeline.assert_awaited_once()
+    assert not capture.has_pending(STRANGER)
+
+
+@pytest.mark.asyncio
+async def test_triggers_win_over_an_active_assistant_profile_and_ignore_ai_replies(env) -> None:
+    from app.services.assistant_service import AssistantService
+
+    context, _, _, _ = env
+    assistant = MagicMock(spec=AssistantService)
+    assistant.is_active.return_value = True
+    assistant.reply = AsyncMock(return_value="ответ ассистента")
+    context.bot_data["assistant_service"] = assistant  # active profile, as in production
+
+    update = make_update(OWNER, "напомни завтра в 18:00 позвонить маме")
+    pipeline = await route(context, update)
+    assistant.reply.assert_not_awaited()
+    pipeline.assert_not_awaited()
+    assert "Создать задачу" in reply_of(update)[0]
+
+    # Anything else still goes to the assistant, exactly as before.
+    plain = make_update(OWNER, "расскажи анекдот")
+    await route(context, plain)
+    assistant.reply.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_business_trigger_text_is_ignored(env) -> None:
+    context, _, capture, _ = env
+    update = make_update(OWNER, "напомни завтра в 18:00 позвонить маме")
+    update.effective_message.business_connection_id = "connection"
+    pipeline = await route(context, update)
+    pipeline.assert_not_awaited()
+    update.effective_message.reply_text.assert_not_awaited()
+    assert not capture.has_pending(OWNER)
