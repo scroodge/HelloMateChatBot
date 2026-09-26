@@ -179,3 +179,38 @@ async def test_provider_does_not_retry_permanent_http_error(
     assert error.value.retryable is False
     assert error.value.status_code == 401
     assert calls == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("base_url", ["https://openrouter.ai/api", "https://openrouter.ai/api/"])
+async def test_openai_provider_openrouter_base_url(
+    monkeypatch: pytest.MonkeyPatch, base_url: str
+) -> None:
+    """OpenRouter is reached through the OpenAI provider with base URL ``.../api``."""
+
+    provider = OpenAIProvider(base_url, "openai/gpt-5-mini", "secret", 128)
+    seen: dict[str, object] = {}
+
+    class MockResponse:
+        def raise_for_status(self) -> None:
+            return None
+
+        def json(self) -> dict[str, object]:
+            return {"choices": [{"message": {"content": "Hello from OpenRouter"}}]}
+
+    class MockClient:
+        async def post(
+            self, url: str, json: dict[str, object], headers: dict[str, str]
+        ) -> MockResponse:
+            seen.update(url=url, headers=headers, json=json)
+            return MockResponse()
+
+    monkeypatch.setattr(httpx, "AsyncClient", lambda **kwargs: MockClient())
+    assert await provider.complete([{"role": "user", "content": "Hi"}]) == "Hello from OpenRouter"
+    assert seen["url"] == "https://openrouter.ai/api/v1/chat/completions"
+    assert seen["headers"] == {"Authorization": "Bearer secret"}
+    # Only first-party OpenAI switches to max_completion_tokens; OpenRouter keeps max_tokens.
+    payload = seen["json"]
+    assert payload["model"] == "openai/gpt-5-mini"
+    assert payload["max_tokens"] == 128
+    assert "max_completion_tokens" not in payload
