@@ -239,7 +239,7 @@
     /* ── forms ── */
     label { display: block; font-size: 12px; color: var(--hint); margin-bottom: 4px; margin-top: 10px; }
     label:first-child { margin-top: 0; }
-    input[type=text], input[type=number], textarea, select {
+    input[type=text], input[type=number], input[type=datetime-local], input[type=time], textarea, select {
       width: 100%;
       padding: 9px 11px;
       border: 1px solid var(--border);
@@ -411,6 +411,17 @@
     .add-tag-row input { flex: 1; }
     .persona-source { font-size: 11px; color: var(--hint); margin-top: 6px; }
     .divider { height: 1px; background: var(--border); margin: 12px 0; }
+    /* ── assistant tasks ── */
+    .task-row { padding: 10px 0; border-top: 1px solid var(--border, rgba(127,127,127,.25)); }
+    .task-row:first-child { border-top: none; padding-top: 0; }
+    .task-title { font-weight: 650; font-size: 14px; word-break: break-word; }
+    .task-title.done { text-decoration: line-through; color: var(--hint); }
+    .task-meta { font-size: 11px; color: var(--hint); margin-top: 2px; }
+    .task-meta .warn { color: #c62828; font-weight: 650; }
+    .task-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+    .task-edit { margin-top: 8px; display: flex; flex-direction: column; gap: 6px; }
+    .setting-row { padding: 6px 0; }
+    .setting-row .hint { font-size: 11px; color: var(--hint); margin-top: 2px; }
   </style>
 </head>
 <body>
@@ -433,6 +444,9 @@
   </button>
   <button data-page="activity" onclick="showPage('activity')">
     <span class="icon">◉</span>Активность
+  </button>
+  <button data-page="tasks" onclick="showPage('tasks')">
+    <span class="icon">📌</span>Задачи
   </button>
   <button data-page="playground" onclick="showPage('playground')">
     <span class="icon">🧪</span>Плейграунд
@@ -814,6 +828,61 @@
   </div>
 
   <!-- ── SETTINGS ── -->
+  <div class="page" id="page-tasks">
+    <div class="card">
+      <div class="card-title">Напоминания</div>
+      <div id="tasks-status"><div class="spinner">Загрузка...</div></div>
+      <div class="row" style="margin-top:10px;flex-wrap:wrap">
+        <select id="tasks-pause-select" style="flex:1;min-width:120px">
+          <option value="30m">30 минут</option>
+          <option value="1h">1 час</option>
+          <option value="3h">3 часа</option>
+          <option value="1d">Сутки</option>
+          <option value="7d">7 суток</option>
+        </select>
+        <button class="btn btn-sm" onclick="pauseAssistant()">Пауза</button>
+        <button class="btn btn-secondary btn-sm" onclick="resumeAssistant()">Возобновить</button>
+      </div>
+    </div>
+    <div class="card">
+      <div class="card-title">Новая задача</div>
+      <label>Что</label>
+      <input type="text" id="task-new-title" maxlength="200" placeholder="Позвонить маме">
+      <label>Когда (можно оставить пустым)</label>
+      <input type="datetime-local" id="task-new-due">
+      <label>Повтор</label>
+      <select id="task-new-recurrence">
+        <option value="">Не повторять</option>
+        <option value="daily">Каждый день</option>
+        <option value="weekdays">По будням</option>
+        <option value="weekly">Каждую неделю (в этот день)</option>
+      </select>
+      <div style="margin-top:10px"><button class="btn" onclick="createTask()">Создать</button></div>
+    </div>
+    <div class="card">
+      <div class="card-title">Задачи</div>
+      <div class="subnav" id="tasks-scope-nav">
+        <button class="subnav-btn active" data-scope="open" onclick="setTasksScope('open')">Открытые</button>
+        <button class="subnav-btn" data-scope="today" onclick="setTasksScope('today')">Сегодня</button>
+        <button class="subnav-btn" data-scope="overdue" onclick="setTasksScope('overdue')">Просрочено</button>
+        <button class="subnav-btn" data-scope="all" onclick="setTasksScope('all')">Все</button>
+      </div>
+      <div id="tasks-list" style="margin-top:8px"><div class="spinner">Загрузка...</div></div>
+    </div>
+    <div class="card">
+      <div class="card-title">Настройки ассистента</div>
+      <div id="assistant-settings"><div class="spinner">Загрузка...</div></div>
+    </div>
+    <div class="card">
+      <div class="card-title">Журнал ассистента</div>
+      <div class="activity-lede">Что бот отправил, отложил или не смог отправить. Текста задач здесь только названия.</div>
+      <div id="assistant-log" style="margin-top:8px"><div class="spinner">Загрузка...</div></div>
+      <div id="assistant-log-more" style="margin-top:8px;display:none">
+        <button class="btn btn-secondary btn-sm" onclick="loadAssistantLog(true)">Показать ещё</button>
+      </div>
+    </div>
+  </div>
+
   <div class="page" id="page-settings">
     <div class="card">
       <div class="card-title">Режим ответа (Business)</div>
@@ -949,6 +1018,7 @@ function showPage(name) {
   if (name === 'contacts')    loadContacts();
   if (name === 'suggestions') loadSuggestions();
   if (name === 'activity')    loadActivity();
+  if (name === 'tasks')       loadTasksPage();
   if (name === 'stats')       loadStats();
   if (name === 'settings')    loadGlobalSettings();
   if (name === 'candidates')  loadEvalCandidates();
@@ -2004,6 +2074,279 @@ function renderReplyDecisions(items) {
     const reasons = (item.reasons || []).join(' · ').replaceAll('_', ' ');
     return `<div class="activity-row"><span class="activity-mark ${mark}"></span><div class="activity-copy"><div class="activity-title">${escHtml(outcome)}</div><div class="activity-meta">Риск: ${escHtml(item.risk_level)} · ${escHtml(reasons)}</div></div></div>`;
   }).join('');
+}
+
+// ── Assistant tasks ──────────────────────────────────────────────────────────
+
+const ASSISTANT = '/admin/assistant';
+let tasksScope = 'open';
+let assistantTz = 'Europe/Minsk';
+let assistantLogOffset = 0;
+
+const ASSISTANT_SETTINGS = [
+  ['assistant_heartbeat_enabled', 'toggle', 'Напоминания включены', ''],
+  ['assistant_task_triggers_enabled', 'toggle', 'Понимать «напомни …» и «какие у меня задачи?» в чате', ''],
+  ['assistant_quiet_hours', 'text', 'Тихие часы', 'ЧЧ:ММ-ЧЧ:ММ, пусто — выключить. В это время напоминания ждут окончания.'],
+  ['assistant_quiet_hours_allow_due', 'toggle', 'Первое напоминание в срок — даже в тихие часы', ''],
+  ['assistant_followup_interval_min', 'number', 'Повторять через, минут', ''],
+  ['assistant_followup_max_attempts', 'number', 'Сколько раз напоминать', 'Включая последнее «последнее напоминание».'],
+  ['assistant_daily_notification_cap', 'number', 'Не больше сообщений в день', ''],
+  ['assistant_backoff_factor', 'number', 'Во сколько раз растёт пауза, если не отвечаю', ''],
+  ['assistant_pause_after_ignored', 'number', 'Автопауза после стольких повторов без ответа', ''],
+  ['assistant_default_time', 'time', 'Время по умолчанию, если назван только день', ''],
+  ['assistant_digest_time', 'time', 'Вечерняя сводка не раньше', ''],
+];
+
+const LOG_OUTCOMES = {
+  'executed': 'отправлено',
+  'suppressed:cap': 'не отправлено: дневной лимит',
+  'suppressed:lease_lost': 'не отправлено: задача уже изменена',
+  'deferred:quiet_hours': 'отложено: тихие часы',
+  'deferred:cap': 'отложено: дневной лимит',
+  'failed:network': 'ошибка сети, повторю',
+  'failed:retry_after': 'Telegram просит подождать',
+  'failed:forbidden': 'бот заблокирован',
+  'failed:bad_request': 'Telegram отклонил сообщение',
+  'failed:giving_up': 'не удалось отправить, перестал пытаться',
+  'failed:confirm': 'отправлено, но не удалось записать (возможен повтор)',
+};
+const LOG_KINDS = {
+  due: 'напоминание', followup: 'повторное напоминание', last: 'последнее напоминание',
+  digest: 'сводка', evening_digest: 'вечерняя сводка',
+};
+
+function parseLocalDateTime(text) {
+  // "2026-09-27T18:00" is the owner's local wall time: never convert it through the browser zone.
+  const m = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})$/.exec(text || '');
+  return m ? new Date(+m[1], +m[2] - 1, +m[3], +m[4], +m[5]) : null;
+}
+
+function formatLocalDateTime(text) {
+  const d = parseLocalDateTime(text);
+  if (!d) return 'без срока';
+  const day = d.toLocaleDateString('ru-RU', { weekday: 'short', day: 'numeric', month: 'short' });
+  const time = d.toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' });
+  return `${day}, ${time}`;
+}
+
+function formatUtcInZone(iso, tz) {
+  try {
+    return new Date(iso).toLocaleString('ru-RU', {
+      timeZone: tz, day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit',
+    });
+  } catch (_) { return iso; }
+}
+
+const RECURRENCE_LABELS = { daily: 'каждый день', weekdays: 'по будням' };
+function recurrenceLabel(rule) {
+  if (!rule) return '';
+  if (RECURRENCE_LABELS[rule]) return RECURRENCE_LABELS[rule];
+  if (rule.startsWith('weekly:')) return 'каждую неделю';
+  return rule;
+}
+
+async function loadTasksPage() {
+  await Promise.all([loadAssistantSettings(), loadTasks(), loadAssistantLog(false)]);
+}
+
+async function loadAssistantSettings() {
+  const statusEl = document.getElementById('tasks-status');
+  const box = document.getElementById('assistant-settings');
+  try {
+    const data = await get(ASSISTANT + '/settings');
+    assistantTz = data.status.timezone || assistantTz;
+    renderAssistantStatus(data.status);
+    renderAssistantSettings(data.settings);
+  } catch (e) {
+    statusEl.innerHTML = `<div class="error">Не удалось загрузить: ${escHtml(e.message)}</div>`;
+    box.innerHTML = '';
+  }
+}
+
+function renderAssistantStatus(status) {
+  const lines = [];
+  if (status.paused_until) {
+    lines.push(`<div class="activity-row"><span class="activity-mark live"></span><div class="activity-copy"><div class="activity-title">Пауза до ${escHtml(formatUtcInZone(status.paused_until, assistantTz))}</div><div class="activity-meta">Пока пауза, бот ничего не присылает. Список задач доступен.</div></div></div>`);
+  } else if (status.auto_paused) {
+    lines.push(`<div class="activity-row"><span class="activity-mark live"></span><div class="activity-copy"><div class="activity-title">Пауза включилась сама</div><div class="activity-meta">Напоминания остались без ответа. Любое действие с задачей или «Возобновить» вернёт их.</div></div></div>`);
+  } else {
+    lines.push(`<div class="activity-row"><span class="activity-mark ok"></span><div class="activity-copy"><div class="activity-title">Напоминания работают</div></div></div>`);
+  }
+  if (status.blocked) {
+    lines.push(`<div class="activity-row"><span class="activity-mark problem"></span><div class="activity-copy"><div class="activity-title">Бот заблокирован в чате</div><div class="activity-meta">Напишите боту любое сообщение, чтобы снять блокировку.</div></div></div>`);
+  }
+  const tick = status.last_tick ? formatUtcInZone(status.last_tick, assistantTz) : 'ещё не было';
+  lines.push(`<div class="activity-meta" style="margin-top:6px">Часовой пояс: ${escHtml(status.timezone)} · последняя проверка: ${escHtml(tick)} · без ответа подряд: ${status.ignored_streak}</div>`);
+  document.getElementById('tasks-status').innerHTML = lines.join('');
+}
+
+function renderAssistantSettings(values) {
+  const box = document.getElementById('assistant-settings');
+  box.innerHTML = ASSISTANT_SETTINGS.map(([key, kind, label, hint]) => {
+    const info = values[key];
+    if (!info) return '';
+    const id = 'as-' + key;
+    const value = escHtml(info.value);
+    let control;
+    if (kind === 'toggle') {
+      control = `<label class="toggle"><input type="checkbox" id="${id}" ${info.value === '1' ? 'checked' : ''} onchange="saveAssistantSetting('${key}', this.checked ? '1' : '0', this)"><span class="slider"></span></label>`;
+      return `<div class="setting-row"><label class="toggle-row"><span class="toggle-label">${escHtml(label)}</span>${control}</label>${hint ? `<div class="hint">${escHtml(hint)}</div>` : ''}</div>`;
+    }
+    const type = kind === 'number' ? 'number' : (kind === 'time' ? 'time' : 'text');
+    control = `<input type="${type}" id="${id}" value="${value}" ${kind === 'number' ? 'min="1" step="1"' : ''} onchange="saveAssistantSetting('${key}', this.value, this)">`;
+    return `<div class="setting-row"><label>${escHtml(label)}</label>${control}${hint ? `<div class="hint">${escHtml(hint)}</div>` : ''}</div>`;
+  }).join('');
+}
+
+async function saveAssistantSetting(key, value, el) {
+  try {
+    const saved = await put(`${ASSISTANT}/settings/${encodeURIComponent(key)}`, { value });
+    if (el && el.type !== 'checkbox') el.value = saved.value;
+    toast('Сохранено');
+  } catch (e) {
+    toast(e.message, false);
+    loadAssistantSettings();  // put the field back to what is actually stored
+  }
+}
+
+async function pauseAssistant() {
+  try {
+    await post(ASSISTANT + '/pause', { value: document.getElementById('tasks-pause-select').value });
+    toast('Пауза включена');
+    loadAssistantSettings();
+  } catch (e) { toast(e.message, false); }
+}
+
+async function resumeAssistant() {
+  try {
+    await post(ASSISTANT + '/resume');
+    toast('Напоминания возобновлены');
+    loadAssistantSettings();
+  } catch (e) { toast(e.message, false); }
+}
+
+function setTasksScope(scope) {
+  tasksScope = scope;
+  document.querySelectorAll('#tasks-scope-nav .subnav-btn').forEach(b =>
+    b.classList.toggle('active', b.dataset.scope === scope));
+  loadTasks();
+}
+
+async function loadTasks() {
+  const el = document.getElementById('tasks-list');
+  try {
+    const data = await get(`${ASSISTANT}/tasks?scope=${encodeURIComponent(tasksScope)}`);
+    assistantTz = data.timezone || assistantTz;
+    renderTasks(data.tasks || []);
+  } catch (e) {
+    el.innerHTML = `<div class="error">Не удалось загрузить задачи: ${escHtml(e.message)}</div>`;
+  }
+}
+
+function renderTasks(items) {
+  const el = document.getElementById('tasks-list');
+  if (!items.length) { el.innerHTML = '<div class="activity-meta">Здесь пусто.</div>'; return; }
+  el.innerHTML = items.map(t => {
+    const open = t.status === 'open';
+    const meta = [formatLocalDateTime(t.due_local)];
+    if (t.recurrence) meta.push(recurrenceLabel(t.recurrence));
+    if (open && t.attempts) meta.push(`напоминаний: ${t.attempts} из ${t.max_attempts}`);
+    if (t.status === 'done') meta.push('выполнено');
+    if (t.status === 'dropped') meta.push('удалено');
+    const warn = open && (t.overdue || t.gave_up) ? `<span class="warn">${t.gave_up ? 'не отвечал на напоминания' : 'просрочено'}</span> · ` : '';
+    const actions = open ? `
+      <div class="task-actions">
+        <button class="btn btn-sm" onclick="taskAction(${t.id}, 'complete')">✅ Готово</button>
+        <button class="btn btn-secondary btn-sm" onclick="taskAction(${t.id}, 'snooze', { minutes: 60 })">⏰ +1 час</button>
+        <button class="btn btn-secondary btn-sm" onclick="taskAction(${t.id}, 'tomorrow')">➡️ Завтра</button>
+        <button class="btn btn-secondary btn-sm" onclick="toggleTaskEdit(${t.id})">✏️</button>
+        <button class="btn btn-danger btn-sm" onclick="taskAction(${t.id}, 'drop')">🗑</button>
+      </div>
+      <div class="task-edit" id="task-edit-${t.id}" style="display:none">
+        <input type="text" id="task-edit-title-${t.id}" maxlength="200" value="${escHtml(t.title)}">
+        <input type="datetime-local" id="task-edit-due-${t.id}" value="${escHtml(t.due_local || '')}">
+        <div class="row"><button class="btn btn-sm" onclick="saveTaskEdit(${t.id})">Сохранить</button>
+        <button class="btn btn-secondary btn-sm" onclick="toggleTaskEdit(${t.id})">Отмена</button></div>
+      </div>` : '';
+    return `<div class="task-row"><div class="task-title ${open ? '' : 'done'}">#${t.id} ${escHtml(t.title)}</div><div class="task-meta">${warn}${escHtml(meta.join(' · '))}</div>${actions}</div>`;
+  }).join('');
+}
+
+function toggleTaskEdit(id) {
+  const box = document.getElementById('task-edit-' + id);
+  if (box) box.style.display = box.style.display === 'none' ? 'flex' : 'none';
+}
+
+async function taskAction(id, action, body) {
+  try {
+    await post(`${ASSISTANT}/tasks/${id}/${action}`, body);
+    hapticTap();
+    loadTasks();
+    loadAssistantLog(false);
+  } catch (e) {
+    toast(e.message, false);
+    loadTasks();  // a 409 means the task changed elsewhere (for example in the chat)
+  }
+}
+
+async function saveTaskEdit(id) {
+  const title = document.getElementById('task-edit-title-' + id).value.trim();
+  const due = document.getElementById('task-edit-due-' + id).value;
+  const body = { title };
+  if (due) body.due_local = due;
+  try {
+    await put(`${ASSISTANT}/tasks/${id}`, body);
+    toast('Сохранено');
+    loadTasks();
+  } catch (e) { toast(e.message, false); }
+}
+
+async function createTask() {
+  const titleEl = document.getElementById('task-new-title');
+  const dueEl = document.getElementById('task-new-due');
+  const recEl = document.getElementById('task-new-recurrence');
+  const title = titleEl.value.trim();
+  if (!title) { toast('Напишите, что нужно сделать', false); return; }
+  const body = { title };
+  if (dueEl.value) body.due_local = dueEl.value;
+  if (recEl.value) {
+    if (!dueEl.value) { toast('Для повтора нужно указать время', false); return; }
+    const weekday = ['SUN', 'MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT'][parseLocalDateTime(dueEl.value).getDay()];
+    body.recurrence = recEl.value === 'weekly' ? `weekly:${weekday}` : recEl.value;
+  }
+  try {
+    await post(ASSISTANT + '/tasks', body);
+    titleEl.value = ''; dueEl.value = ''; recEl.value = '';
+    toast('Задача создана');
+    tasksScope = 'open';
+    setTasksScope('open');
+  } catch (e) { toast(e.message, false); }
+}
+
+async function loadAssistantLog(more) {
+  const el = document.getElementById('assistant-log');
+  const moreBox = document.getElementById('assistant-log-more');
+  if (!more) assistantLogOffset = 0;
+  try {
+    const data = await get(`${ASSISTANT}/activity?limit=30&offset=${assistantLogOffset}`);
+    const rows = (data.items || []).map(item => {
+      const kind = item.payload && item.payload.kind ? LOG_KINDS[item.payload.kind] || item.payload.kind : '';
+      let text = LOG_OUTCOMES[item.outcome] || item.outcome;
+      if (item.action === 'UpdateTask') text = 'повторяющаяся задача перенесена на следующий раз';
+      else if (item.action === 'Defer' && item.payload) text += ` (задач: ${item.payload.count})`;
+      else if (kind) text = `${kind}: ${text}`;
+      const problem = item.outcome.startsWith('failed');
+      const mark = problem ? 'problem' : (item.outcome.startsWith('executed') ? 'ok' : 'live');
+      const title = item.task_title ? ` — ${escHtml(item.task_title)}` : '';
+      return `<div class="activity-row"><span class="activity-mark ${mark}"></span><div class="activity-copy"><div class="activity-title">${escHtml(text)}${title}</div><div class="activity-meta">${escHtml(formatUtcInZone(item.created_at, assistantTz))}</div></div></div>`;
+    }).join('');
+    if (more) el.insertAdjacentHTML('beforeend', rows);
+    else el.innerHTML = rows || '<div class="activity-meta">Пока ничего не происходило.</div>';
+    assistantLogOffset += (data.items || []).length;
+    moreBox.style.display = data.has_more ? '' : 'none';
+  } catch (e) {
+    el.innerHTML = `<div class="error">Не удалось загрузить журнал: ${escHtml(e.message)}</div>`;
+  }
 }
 
 // ── Learned style ────────────────────────────────────────────────────────────

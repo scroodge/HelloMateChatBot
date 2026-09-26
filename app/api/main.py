@@ -10,9 +10,13 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
 from app.api.admin_routes import create_admin_router
+from app.api.assistant_routes import create_assistant_router
 from app.api.routes import create_router
 from app.config import Config
 from app.database.db import Database
+from app.services.assistant_pause_service import AssistantPauseService
+from app.services.assistant_settings import AssistantSettings
+from app.services.assistant_task_service import AssistantTaskService
 from app.services.background_worker import BackgroundWorker
 from app.services.candidate_evaluation_service import CandidateEvaluationService
 from app.services.contact_facts_service import ContactFactsService
@@ -172,7 +176,33 @@ def create_api_app(config: Config, database: Database, processing_status_service
             if close_fallback is not None:
                 await close_fallback()
 
+    assistant_settings = AssistantSettings(settings_service)
+    assistant_task_service = AssistantTaskService(
+        repository=database.assistant_tasks,
+        settings=assistant_settings,
+        profile_service=profile_service,
+    )
+    assistant_pause_service = AssistantPauseService(
+        settings=assistant_settings,
+        settings_service=settings_service,
+        tasks=assistant_task_service,
+    )
+
     app = FastAPI(title="HelloMate Admin API", lifespan=lifespan)
+    app.include_router(
+        create_assistant_router(
+            bot_token=config.bot_token,
+            admin_user_ids=config.admin_user_ids,
+            tasks=assistant_task_service,
+            pause=assistant_pause_service,
+            settings=assistant_settings,
+            settings_service=settings_service,
+            action_log=database.assistant_action_log,
+            mini_app_dev=config.mini_app_dev,
+            dev_user_id=dev_user_id,
+        ),
+        prefix="/api",
+    )
     app.include_router(
         create_router(
             config.bot_token,
