@@ -2086,6 +2086,7 @@ let assistantLogOffset = 0;
 const ASSISTANT_SETTINGS = [
   ['assistant_heartbeat_enabled', 'toggle', 'Напоминания включены', ''],
   ['assistant_task_triggers_enabled', 'toggle', 'Понимать «напомни …» и «какие у меня задачи?» в чате', ''],
+  ['assistant_task_extraction_enabled', 'toggle', 'Находить задачи в обычных сообщениях чата с ассистентом', 'Работает, только когда включён профиль ассистента. Ассистент всегда просит подтвердить.'],
   ['assistant_quiet_hours', 'text', 'Тихие часы', 'ЧЧ:ММ-ЧЧ:ММ, пусто — выключить. В это время напоминания ждут окончания.'],
   ['assistant_quiet_hours_allow_due', 'toggle', 'Первое напоминание в срок — даже в тихие часы', ''],
   ['assistant_followup_interval_min', 'number', 'Повторять через, минут', ''],

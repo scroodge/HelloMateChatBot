@@ -39,6 +39,7 @@ class TimeParse:
     rolled_to_tomorrow: bool = False  # R2: the time had passed today
     date_given: bool = False  # the text named a day (not just a clock time)
     local_time: time | None = None  # the clock time or part of day named in the text
+    recurrence: str | None = None  # daily | weekdays | weekly:MON ("каждый день" and the like)
 
 
 def local_to_utc(day: date, at: time, zone: ZoneInfo) -> datetime:
@@ -132,6 +133,17 @@ _VAGUE = re.compile(
     r"|end\s+of\s+(?:the\s+)?(?:month|week|day)|after\s+lunch|before\s+lunch"
     r"|(?:this|on\s+the)\s+weekend|next\s+(?:week|month)|in\s+a\s+(?:month|year)"
     r"|\bsoon\b|\blater\b|\bsometime\b"
+)
+
+_RECURRENCE = re.compile(
+    r"(?<![\w])(?:"
+    r"(?P<daily>каждый\s+день|ежедневно|every\s+day)"
+    r"|(?P<morning>каждое\s+утро|every\s+morning)"
+    r"|(?P<evening>каждый\s+вечер|every\s+evening)"
+    r"|(?P<weekdays>по\s+будням|в\s+будни|каждый\s+будний\s+день|every\s+weekday|on\s+weekdays)"
+    r"|(?P<weekly>каждую\s+неделю|еженедельно|every\s+week)"
+    r"|(?:кажд(?:ый|ую|ое)|every)\s+(?P<weekday>" + "|".join(_WEEKDAYS) + r")"
+    r")(?![\w])"
 )
 
 _DURATION_RU = re.compile(
@@ -279,6 +291,7 @@ class _Parts:
     month_day: tuple[int, int, int | None] | None = None  # (month, day, year)
     clock: time | None = None
     part_of_day: time | None = None
+    recurrence: str | None = None  # daily | weekdays | weekly (the weekday is filled in later)
 
 
 def _number(word: str | None) -> int | None:
@@ -329,6 +342,25 @@ def _collect(low: str) -> tuple[_Parts, _Spans]:
         return True
 
     spans.find(_VAGUE, vague)
+
+    def recurrence(match: re.Match[str]) -> bool:
+        group = match.lastgroup
+        if group in ("daily", "morning", "evening"):
+            parts.recurrence = "daily"
+            if group == "morning":
+                parts.part_of_day = _PART_OF_DAY["утром"]
+            elif group == "evening":
+                parts.part_of_day = _PART_OF_DAY["вечером"]
+        elif group == "weekdays":
+            parts.recurrence = "weekdays"
+        elif group == "weekly":
+            parts.recurrence = "weekly"
+        else:
+            parts.recurrence = "weekly"
+            parts.weekday = _WEEKDAYS[match.group("weekday")]
+        return True
+
+    spans.find(_RECURRENCE, recurrence)
 
     def duration_ru(match: re.Match[str]) -> bool:
         count, unit = _number(match.group(1)), match.group(2)
@@ -506,6 +538,7 @@ def _has_expression(parts: _Parts) -> bool:
             parts.month_day,
             parts.clock,
             parts.part_of_day,
+            parts.recurrence,
         )
     )
 
@@ -553,6 +586,9 @@ def parse_task_text(
     if isinstance(resolved, str):
         return TimeParse("ask", title, ask=resolved)
     due, rolled = resolved
+    rule = _recurrence_rule(parts, due, zone)
+    if parts.recurrence == "weekdays":
+        due = _skip_weekend(due, zone)
     date_given = any(
         value is not None
         for value in (
@@ -568,6 +604,7 @@ def parse_task_text(
         "rolled_to_tomorrow": rolled,
         "date_given": date_given,
         "local_time": parts.clock or parts.part_of_day,
+        "recurrence": rule,
     }
     if not title:
         return TimeParse("ask", "", ask=ASK_TITLE, **found)
@@ -582,6 +619,9 @@ def _resolve(
     now_local = now.astimezone(zone)
     today = now_local.date()
     explicit = parts.clock or parts.part_of_day
+
+    if parts.duration is not None and parts.recurrence:
+        return ASK_VAGUE  # a series with "через 2 часа" has no clear first time
 
     if parts.duration is not None:
         others = (parts.day_offset, parts.weekday, parts.month_day, parts.clock, parts.part_of_day)
@@ -617,7 +657,10 @@ def _resolve(
         candidate = local_to_utc(today + timedelta(days=parts.day_offset), at, zone)
         return (candidate, False) if candidate > now else ASK_PAST
 
-    # A time with no date: today, or tomorrow when it has passed (R2).
+    # A time with no date: today, or tomorrow when it has passed (R2). A recurrence phrase
+    # without a time uses the default time.
+    if explicit is None and parts.recurrence:
+        explicit = default_time
     assert explicit is not None
     candidate = local_to_utc(today, explicit, zone)
     if candidate > now:
@@ -667,6 +710,54 @@ def _fallback(text: str, now: datetime, zone: ZoneInfo, default_time: time) -> T
     if not title:
         return TimeParse("ask", "", due=due, ask=ASK_TITLE)
     return TimeParse("ok", title, due=due)
+
+
+_WEEKDAY_CODES = ("MON", "TUE", "WED", "THU", "FRI", "SAT", "SUN")
+
+
+def _recurrence_rule(parts: _Parts, due: datetime, zone: ZoneInfo) -> str | None:
+    """The canonical rule (``daily``, ``weekdays``, ``weekly:MON``) for a recurrence phrase."""
+
+    if parts.recurrence == "weekly":
+        return f"weekly:{_WEEKDAY_CODES[due.astimezone(zone).weekday()]}"
+    return parts.recurrence
+
+
+def _skip_weekend(due: datetime, zone: ZoneInfo) -> datetime:
+    """A weekday series starts on a weekday: Saturday and Sunday move to Monday, same time."""
+
+    local = due.astimezone(zone)
+    days = {5: 2, 6: 1}.get(local.weekday(), 0)
+    if not days:
+        return due
+    at = local.timetz().replace(tzinfo=None)
+    return local_to_utc(local.date() + timedelta(days=days), at, zone)
+
+
+_RU_RECURRENCE = {
+    "daily": "каждый день",
+    "weekdays": "по будням",
+    "MON": "каждый понедельник",
+    "TUE": "каждый вторник",
+    "WED": "каждую среду",
+    "THU": "каждый четверг",
+    "FRI": "каждую пятницу",
+    "SAT": "каждую субботу",
+    "SUN": "каждое воскресенье",
+}
+
+
+def format_recurrence(rule: str, lang: str) -> str:
+    """Wording of a rule for the confirmation draft: ``каждую пятницу``, ``every Friday``."""
+
+    if lang == "en":
+        if rule == "daily":
+            return "every day"
+        if rule == "weekdays":
+            return "on weekdays"
+        return f"every {_EN_WEEKDAY_NAMES[_WEEKDAY_CODES.index(rule.split(':')[1])]}"
+    key = rule if rule in ("daily", "weekdays") else rule.split(":")[1]
+    return _RU_RECURRENCE[key]
 
 
 # -- display ---------------------------------------------------------------------------

@@ -564,3 +564,43 @@ async def test_business_trigger_text_is_ignored(env) -> None:
     pipeline.assert_not_awaited()
     update.effective_message.reply_text.assert_not_awaited()
     assert not capture.has_pending(OWNER)
+
+
+# -- recurring tasks in the chat ---------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_the_draft_and_the_created_message_show_the_repeat_rule(env) -> None:
+    context, tasks, _, _ = env
+    update = make_update(OWNER, "/task add каждую пятницу в 18:00 отчёт")
+    await task_handlers.task_command(update, context)
+    text, markup = reply_of(update)
+    assert "пятница, 2 октября, 18:00" in text and "🔁 Повторяется: каждую пятницу" in text
+
+    ok = next(d for d in callback_data(markup) if d.startswith("task:ok:"))
+    press = make_callback(OWNER, ok)
+    await callback_router(press, context)
+    assert (
+        "🔁 Повторяется: каждую пятницу"
+        in press.callback_query.edit_message_text.await_args.args[0]
+    )
+    (task,) = tasks.list_tasks(OWNER)
+    assert task.recurrence == "weekly:FRI"
+
+
+@pytest.mark.asyncio
+async def test_a_one_off_draft_has_no_repeat_line(env) -> None:
+    context, _, _, _ = env
+    update = make_update(OWNER, "/task add завтра в 18:00 отчёт")
+    await task_handlers.task_command(update, context)
+    assert "Повторяется" not in reply_of(update)[0]
+
+
+@pytest.mark.asyncio
+async def test_a_trigger_phrase_can_start_a_series(env) -> None:
+    context, _, _, _ = env
+    update = make_update(OWNER, "напомни каждый день в 9 пить воду")
+    with patch.object(messages_handler, "handle_incoming_text", new=AsyncMock()) as pipeline:
+        await messages_handler.private_text_message(update, context)
+    pipeline.assert_not_awaited()
+    assert "🔁 Повторяется: каждый день" in reply_of(update)[0]

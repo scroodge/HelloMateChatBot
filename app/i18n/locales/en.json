@@ -141,5 +141,7 @@
   "assistant.task.evening_header": "🌙 End of day: open tasks — {count}",
   "assistant.task.evening_line": "#{id} {when} — {title}",
   "assistant.task.evening_legend": "✅ Done · ➡️ Tomorrow · 🗑 Delete",
-  "task_tomorrow_ok": "➡️ Moved #{id} \"{title}\" to tomorrow."
+  "task_tomorrow_ok": "➡️ Moved #{id} \"{title}\" to tomorrow.",
+  "task_draft_repeat": "\n🔁 Repeats: {rule}",
+  "task_extract_unclear": "This looks like a task, but I could not read it. To create a reminder, write \"remind me tomorrow at 9 …\" or /task add …"
 }

@@ -395,3 +395,80 @@ def test_parse_reports_whether_a_day_was_named() -> None:
 )
 def test_prepare_answer(answer, prepared) -> None:
     assert grammar.prepare_answer(answer) == prepared
+
+
+# -- recurrence phrases ("каждый день в 9") ----------------------------------------------
+# The fixed clock is Saturday 2026-09-26 14:00 Minsk.
+
+RECURRING = [
+    ("каждый день в 9 зарядка", (2026, 9, 27, 9, 0), "зарядка", "daily"),
+    ("зарядка каждый день", (2026, 9, 27, 9, 0), "зарядка", "daily"),
+    ("ежедневно в 8:30 таблетки", (2026, 9, 27, 8, 30), "таблетки", "daily"),
+    ("каждое утро пить воду", (2026, 9, 27, 9, 0), "пить воду", "daily"),
+    ("каждый вечер в 21:00 читать", (2026, 9, 26, 21, 0), "читать", "daily"),  # still ahead today
+    ("каждый вечер читать", (2026, 9, 26, 19, 0), "читать", "daily"),
+    ("по будням в 10 стендап", (2026, 9, 28, 10, 0), "стендап", "weekdays"),  # Saturday -> Monday
+    ("каждый будний день в 10 стендап", (2026, 9, 28, 10, 0), "стендап", "weekdays"),
+    ("каждый понедельник в 8:30 планёрка", (2026, 9, 28, 8, 30), "планёрка", "weekly:MON"),
+    ("каждую пятницу в 18 отчёт", (2026, 10, 2, 18, 0), "отчёт", "weekly:FRI"),
+    ("каждую среду в 19 йога", (2026, 9, 30, 19, 0), "йога", "weekly:WED"),
+    ("каждое воскресенье в 10 звонок", (2026, 9, 27, 10, 0), "звонок", "weekly:SUN"),
+    ("каждую неделю в 10 звонок", (2026, 9, 27, 10, 0), "звонок", "weekly:SUN"),
+    ("every day at 7pm read", (2026, 9, 26, 19, 0), "read", "daily"),
+    ("every weekday at 9 standup", (2026, 9, 28, 9, 0), "standup", "weekdays"),
+    ("every monday at 9 standup", (2026, 9, 28, 9, 0), "standup", "weekly:MON"),
+    ("every morning run", (2026, 9, 27, 9, 0), "run", "daily"),
+]
+
+
+@pytest.mark.parametrize(("text", "expected", "title", "rule"), RECURRING)
+def test_recurrence_phrases(text, expected, title, rule) -> None:
+    result = parse(text, use_fallback=False)
+    assert (result.status, result.due, result.title, result.recurrence) == (
+        "ok",
+        local(*expected),
+        title,
+        rule,
+    ), text
+
+
+def test_a_series_needs_a_clear_first_time() -> None:
+    result = parse("каждый день через 2 часа пить воду", use_fallback=False)
+    assert result.status == "ask" and result.ask == ASK_VAGUE and result.recurrence is None
+
+
+def test_a_series_can_start_on_a_named_date() -> None:
+    result = parse("каждый день 25 октября в 10 зарядка", use_fallback=False)
+    assert (result.due, result.recurrence) == (local(2026, 10, 25, 10, 0), "daily")
+
+
+def test_a_weekday_series_never_starts_on_the_weekend() -> None:
+    result = parse("по будням в субботу в 10 зарядка", use_fallback=False)
+    assert result.due == local(2026, 10, 5, 10, 0) and result.recurrence == "weekdays"  # Monday
+
+
+def test_plain_phrases_are_not_recurring() -> None:
+    for text in ("в среду в 10 позвонить", "завтра в 9 зарядка", "позвонить в каждый банк в 10"):
+        assert parse(text, use_fallback=False).recurrence is None, text
+
+
+def test_the_dst_wall_time_of_a_series_start_is_kept() -> None:
+    now = local(2026, 3, 28, 12, 0, BERLIN)
+    result = grammar.parse_task_text("каждый день в 2:30 позвонить", now, BERLIN, DEFAULT)
+    assert result.due == datetime(2026, 3, 29, 1, 30, tzinfo=UTC)  # the gap moves forward
+    assert result.recurrence == "daily"
+
+
+@pytest.mark.parametrize(
+    ("rule", "ru", "en"),
+    [
+        ("daily", "каждый день", "every day"),
+        ("weekdays", "по будням", "on weekdays"),
+        ("weekly:MON", "каждый понедельник", "every Monday"),
+        ("weekly:FRI", "каждую пятницу", "every Friday"),
+        ("weekly:SUN", "каждое воскресенье", "every Sunday"),
+    ],
+)
+def test_format_recurrence(rule, ru, en) -> None:
+    assert grammar.format_recurrence(rule, "ru") == ru
+    assert grammar.format_recurrence(rule, "en") == en

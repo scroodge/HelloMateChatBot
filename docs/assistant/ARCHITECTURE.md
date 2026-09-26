@@ -220,8 +220,7 @@ allowed beyond local), `assistant_autonomy_level`=0 (introduced in Phase 4),
    Drafts live in memory (10 min TTL, at most 20 per owner), so a restart expires them
    ("draft expired, send it again"). "Изменить" asks for corrected text and the owner's next
    message within 5 minutes replaces the draft.
-3. LLM extraction (`assistant_task_parse`) for free-form phrases without a trigger is **not** in
-   M1 (WI-3.3b), and will use the same confirmation.
+3. LLM extraction (`assistant_task_parse`, WI-3.3b, done) for free-form phrases without a trigger, only inside an **active** assistant chat: a cheap pre-filter (a time the grammar reads, or an intent cue) decides whether the model is asked; the model returns `{is_task, title, when}` and never computes dates (`when` must occur verbatim in the message); the grammar resolves the time and the same confirmation follows.
 4. Pending input: every "ask" outcome (R5 "ночью", R6, R7 "когда?", empty title) and the
    "Изменить" flow keep a `PendingInput {owner_id, kind: ask_when|ask_title|edit_draft,
    draft_id, expires_at (5 min)}` in memory (`bot_data`). It is checked **first** for owner text

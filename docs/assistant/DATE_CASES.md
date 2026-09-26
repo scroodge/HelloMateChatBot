@@ -109,3 +109,26 @@ Each of these first produced a confident wrong answer and now resolves correctly
 - Editing with "нет время 12" replaced the whole title. Answers to "when?" and "edit" now drop a
   leading "нет,", read a bare number as an hour ("12" means "в 12"), and a time-only answer keeps
   the day of the draft. If that moment is already past the bot asks again instead of moving it.
+
+## Recurrence phrases (added after M1)
+
+Clock for these cases: Saturday 2026-09-26 14:00 Minsk. The result is the **first** occurrence plus a
+rule (`daily`, `weekdays`, `weekly:MON`); the task service rolls it forward after that.
+
+| Phrase | First occurrence | Rule |
+|---|---|---|
+| каждый день в 9 зарядка | 2026-09-27 09:00 (today's 09:00 has passed) | daily |
+| каждое утро пить воду | 2026-09-27 09:00 | daily |
+| каждый вечер читать | 2026-09-26 19:00 (still ahead) | daily |
+| по будням в 10 стендап | 2026-09-28 10:00 (Saturday moves to Monday) | weekdays |
+| каждый понедельник в 8:30 планёрка | 2026-09-28 08:30 | weekly:MON |
+| каждую пятницу в 18 отчёт | 2026-10-02 18:00 | weekly:FRI |
+| каждую неделю в 10 звонок | 2026-09-27 10:00 (the weekday of the first occurrence) | weekly:SUN |
+| every monday at 9 standup | 2026-09-28 09:00 | weekly:MON |
+| каждый день через 2 часа … | ask (no clear first time) | none |
+
+Rules: a phrase without a time uses the default time; "каждый день 25 октября в 10" starts on that
+date; a weekday series never starts on a weekend; the confirmation draft shows "🔁 Повторяется: …".
+Editing a draft: a bare time keeps the series, a named day makes a one-off task, a new series
+replaces the old one. Not supported yet (they stay in the title, visible in the draft): "каждые
+2 часа", "каждый второй вторник", "раз в месяц", "каждое 1-е число".

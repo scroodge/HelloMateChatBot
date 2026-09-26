@@ -22,11 +22,13 @@ from app.handlers.helpers import get_language, is_business_update
 from app.i18n import translate
 from app.models.assistant_task import AssistantTask
 from app.services.assistant_pause_service import AssistantPauseService
+from app.services.assistant_service import AssistantService
 from app.services.assistant_task_capture import (
     ASK_TITLE_TOO_LONG,
     AssistantTaskCapture,
     CaptureView,
 )
+from app.services.assistant_task_extractor import AssistantTaskExtractor
 from app.services.assistant_task_service import AssistantTaskService, TaskError
 from app.services.assistant_time_grammar import (
     ASK_INVALID,
@@ -96,6 +98,9 @@ def render_view(
             when = capture.format_due(owner_id, draft.due, lang)
             key = "task_draft_rolled" if view.rolled_to_tomorrow else "task_draft"
             text = translate(key, lang, title=draft.title, when=when)
+            if draft.recurrence:
+                rule = capture.format_recurrence(draft.recurrence, lang)
+                text += translate("task_draft_repeat", lang, rule=rule)
         keyboard = [
             [
                 _button(lang, "task_btn_create", f"task:ok:{draft.draft_id}"),
@@ -455,6 +460,61 @@ async def note_owner_activity(update: Update, context: ContextTypes.DEFAULT_TYPE
         settings.set("assistant_blocked", user.id, "0")
 
 
+async def handle_free_form_task(update: Update, context: ContextTypes.DEFAULT_TYPE) -> bool:
+    """Offer a task draft for a free-form message in an active assistant chat (WI-3.3b).
+
+    The model only decides *whether* the message is a task and copies the title and the time
+    words; the time itself is resolved by the grammar and the owner always confirms. Ordinary
+    chat (no time expression, no intent cue) never reaches the model. Returns True when the
+    message was turned into a draft; otherwise routing continues as before.
+    """
+
+    message = update.effective_message
+    user = update.effective_user
+    admin_ids = context.bot_data.get("admin_user_ids", set())
+    if message is None or user is None or not message.text or is_business_update(update):
+        return False
+    if not isinstance(admin_ids, set) or not is_admin(user.id, admin_ids):
+        return False
+    assistant = context.bot_data.get("assistant_service")
+    extractor = context.bot_data.get("assistant_task_extractor")
+    services = _services(context)
+    if not isinstance(assistant, AssistantService) or services is None:
+        return False
+    if not isinstance(extractor, AssistantTaskExtractor) or not assistant.is_active(user.id):
+        return False
+    tasks, capture = services
+    if not capture.settings.get_bool("assistant_task_extraction_enabled", user.id):
+        return False
+    text = message.text
+    if strip_trigger(text)[0] or task_list_mode(text) is not None:
+        return False  # handled by the deterministic paths
+
+    default_time = capture.settings.get_time("assistant_default_time", user.id)
+    candidate = extractor.classify(text, tasks.clock.now(), tasks.owner_zone(user.id), default_time)
+    if not candidate.is_candidate:
+        return False
+    lang = get_language(update, context)
+    try:
+        extraction = await extractor.extract(user.id, text)
+    except Exception:
+        logger.exception("Task extraction failed; continuing with the normal assistant reply")
+        return False
+    if extraction is None:
+        if candidate.strong:  # a time was clearly there, so say what to do instead of guessing
+            await message.reply_text(translate("task_extract_unclear", lang))
+        return False
+    if not extraction.is_task or not extraction.title:
+        return False
+
+    phrase = f"{extraction.when} {extraction.title}" if extraction.when else extraction.title
+    _note_interaction(context, user.id)
+    view = capture.start(user.id, phrase, "chat")
+    reply_text, markup = render_view(capture, view, user.id, lang)
+    await message.reply_text(reply_text, reply_markup=markup)
+    return True
+
+
 # -- buttons ----------------------------------------------------------------------------
 
 
@@ -503,6 +563,9 @@ async def _draft_callback(
         else:
             when = capture.format_due(owner_id, task.due_at, lang)
             text = translate("task_created", lang, id=task.id, title=task.title, when=when)
+            if task.recurrence:
+                rule = capture.format_recurrence(task.recurrence, lang)
+                text += translate("task_draft_repeat", lang, rule=rule)
         await query.answer()
         await query.edit_message_text(text, reply_markup=_task_buttons(lang, task))
         return

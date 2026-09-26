@@ -10,7 +10,7 @@ from telegram.ext import ContextTypes
 from app.auth.admin import is_admin
 from app.handlers.helpers import is_business_update
 from app.handlers.incoming import handle_incoming_text
-from app.handlers.tasks import consume_pending_input, handle_trigger_text
+from app.handlers.tasks import consume_pending_input, handle_free_form_task, handle_trigger_text
 from app.services.assistant_service import AssistantService
 from app.services.settings_service import SettingsService
 
@@ -38,6 +38,11 @@ async def private_text_message(update: Update, context: ContextTypes.DEFAULT_TYP
     # Owner task phrases ("напомни …", "remind me …", "задача: …") start task capture. No LLM,
     # and independent of the assistant profile and of ai_replies_enabled.
     if await handle_trigger_text(update, context):
+        return
+
+    # In an active assistant chat a free-form message may still be a task ("завтра в 9 ..."):
+    # the model only recognizes it, the grammar resolves the time, the owner confirms.
+    if await handle_free_form_task(update, context):
         return
 
     # Owner personal-assistant mode: when the owner has an active assistant

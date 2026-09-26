@@ -235,3 +235,49 @@ def test_a_bare_hour_answers_the_when_question(env) -> None:
     capture, _, _ = env
     capture.start(OWNER, "купить хлеб", "command")
     assert capture.reply(OWNER, "18").draft.due == local(2026, 9, 26, 18, 0)
+
+
+# -- recurring tasks through the dialog --------------------------------------------------
+
+
+def test_a_recurring_phrase_becomes_a_recurring_draft_and_task(env) -> None:
+    capture, tasks, _ = env
+    view = capture.start(OWNER, "каждую пятницу в 18 отчёт", "command")
+    assert view.kind == "confirm" and view.draft.recurrence == "weekly:FRI"
+    assert view.draft.due == local(2026, 10, 2, 18, 0)
+
+    task = capture.confirm(OWNER, view.draft.draft_id)
+    assert (task.recurrence, task.due_at) == ("weekly:FRI", local(2026, 10, 2, 18, 0))
+    assert task.next_check_at == task.due_at
+
+
+def test_a_one_off_phrase_stays_one_off(env) -> None:
+    capture, _, _ = env
+    view = capture.start(OWNER, "завтра в 18 отчёт", "command")
+    assert view.draft.recurrence is None
+    assert capture.confirm(OWNER, view.draft.draft_id).recurrence is None
+
+
+def test_editing_a_series_keeps_it_for_a_bare_time_and_drops_it_for_a_new_day(env) -> None:
+    capture, _, _ = env
+    draft = capture.start(OWNER, "каждый день в 9 зарядка", "command").draft
+    assert draft.recurrence == "daily"
+
+    capture.edit(OWNER, draft.draft_id)
+    view = capture.reply(OWNER, "в 20:00")  # only the time changes; still a daily series
+    assert view.draft.recurrence == "daily" and view.draft.due == local(2026, 9, 27, 20, 0)
+
+    capture.edit(OWNER, draft.draft_id)
+    view = capture.reply(OWNER, "по будням в 7 зарядка")  # a new series replaces it
+    assert view.draft.recurrence == "weekdays"
+
+    capture.edit(OWNER, draft.draft_id)
+    view = capture.reply(OWNER, "завтра в 10 зарядка")  # a named day makes it a one-off task
+    assert view.draft.recurrence is None
+
+
+def test_a_series_without_a_title_asks_for_it_and_keeps_the_rule(env) -> None:
+    capture, _, _ = env
+    view = capture.start(OWNER, "каждый день в 9", "command")
+    assert view.kind == "ask_title" and view.draft.recurrence == "daily"
+    assert capture.reply(OWNER, "зарядка").draft.recurrence == "daily"

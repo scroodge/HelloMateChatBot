@@ -26,6 +26,7 @@ DEFAULTS: dict[str, str] = {
     "assistant_default_time": "09:00",
     "assistant_digest_time": "20:00",
     "assistant_task_triggers_enabled": "1",
+    "assistant_task_extraction_enabled": "1",
     "assistant_paused_until": "",
     "assistant_auto_paused": "0",
     "assistant_blocked": "0",

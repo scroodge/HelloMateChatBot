@@ -69,6 +69,7 @@ from app.services.assistant_pause_service import AssistantPauseService
 from app.services.assistant_service import AssistantService
 from app.services.assistant_settings import AssistantSettings, SystemClock
 from app.services.assistant_task_capture import AssistantTaskCapture, TaskCaptureStore
+from app.services.assistant_task_extractor import AssistantTaskExtractor
 from app.services.assistant_task_service import AssistantTaskService
 from app.services.business_service import BusinessService
 from app.services.contact_facts_service import ContactFactsService
@@ -316,6 +317,7 @@ def build_application(config: Config, database: Database, processing_status_serv
     application.bot_data["assistant_task_capture"] = assistant_task_capture
     application.bot_data["assistant_heartbeat_service"] = assistant_heartbeat_service
     application.bot_data["assistant_pause_service"] = assistant_pause_service
+    application.bot_data["assistant_task_extractor"] = AssistantTaskExtractor(assistant_llm_service)
     application.bot_data["reply_service"] = reply_service
     application.bot_data["persona_service"] = persona_service
     application.bot_data["event_service"] = event_service

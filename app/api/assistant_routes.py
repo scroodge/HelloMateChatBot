@@ -31,6 +31,7 @@ MAX_ACTIVITY_PAGE = 200
 SETTING_SPECS: dict[str, tuple[str, int, int]] = {
     "assistant_heartbeat_enabled": ("bool", 0, 1),
     "assistant_task_triggers_enabled": ("bool", 0, 1),
+    "assistant_task_extraction_enabled": ("bool", 0, 1),
     "assistant_quiet_hours": ("range", 0, 0),
     "assistant_quiet_hours_allow_due": ("bool", 0, 1),
     "assistant_followup_interval_min": ("int", 1, 1440),

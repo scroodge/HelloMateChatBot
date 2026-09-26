@@ -141,5 +141,7 @@
   "assistant.task.evening_header": "🌙 Итоги дня: не закрыто задач — {count}",
   "assistant.task.evening_line": "#{id} {when} — {title}",
   "assistant.task.evening_legend": "✅ Готово · ➡️ На завтра · 🗑 Удалить",
-  "task_tomorrow_ok": "➡️ Перенёс #{id} «{title}» на завтра."
+  "task_tomorrow_ok": "➡️ Перенёс #{id} «{title}» на завтра.",
+  "task_draft_repeat": "\n🔁 Повторяется: {rule}",
+  "task_extract_unclear": "Похоже, это задача, но я не смог её разобрать. Чтобы создать напоминание, напиши «напомни завтра в 9 …» или /task add …"
 }

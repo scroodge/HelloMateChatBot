@@ -23,6 +23,7 @@ from app.services.assistant_time_grammar import (
     ASK_WHEN,
     TimeParse,
     format_local,
+    format_recurrence,
     local_to_utc,
     parse_task_text,
     prepare_answer,
@@ -48,6 +49,7 @@ class TaskDraft:
     source: str
     untimed: bool
     expires_at: datetime
+    recurrence: str | None = None  # daily | weekdays | weekly:MON
 
 
 @dataclass(frozen=True, slots=True)
@@ -85,6 +87,7 @@ class TaskCaptureStore:
         source: str,
         *,
         untimed: bool = False,
+        recurrence: str | None = None,
     ) -> TaskDraft:
         drafts = self._live_drafts(owner_id)
         while len(drafts) >= MAX_DRAFTS_PER_OWNER:
@@ -98,6 +101,7 @@ class TaskCaptureStore:
             source=source,
             untimed=untimed,
             expires_at=self.clock.now() + DRAFT_TTL,
+            recurrence=recurrence,
         )
         drafts[draft.draft_id] = draft
         return draft
@@ -159,10 +163,14 @@ class AssistantTaskCapture:
 
         result = self._parse(owner_id, text)
         if result.status == "ok":
-            draft = self.store.add_draft(owner_id, result.title, result.due, source)
+            draft = self.store.add_draft(
+                owner_id, result.title, result.due, source, recurrence=result.recurrence
+            )
             return self._advance(draft, None, result.rolled_to_tomorrow)
         if result.ask == ASK_TITLE:
-            draft = self.store.add_draft(owner_id, "", result.due, source)
+            draft = self.store.add_draft(
+                owner_id, "", result.due, source, recurrence=result.recurrence
+            )
             return self._advance(draft, None, result.rolled_to_tomorrow)
         draft = self.store.add_draft(owner_id, result.title, None, source)
         return self._advance(draft, result.ask or ASK_WHEN, False)
@@ -203,7 +211,14 @@ class AssistantTaskCapture:
             if due <= self.tasks.clock.now():
                 return self._ask(draft, pending.kind, ASK_PAST)
         title = result.title or draft.title
-        updated = self.store.replace_draft(draft, title=title, due=due, untimed=False)
+        # A phrase that names a day or a series replaces the recurrence ("завтра в 10" makes a
+        # one-off task); a bare time keeps what the draft had.
+        recurrence = (
+            result.recurrence if (result.date_given or result.recurrence) else draft.recurrence
+        )
+        updated = self.store.replace_draft(
+            draft, title=title, due=due, untimed=False, recurrence=recurrence
+        )
         return self._advance(updated, None, rolled)
 
     def edit(self, owner_id: int, draft_id: str) -> CaptureView:
@@ -227,7 +242,9 @@ class AssistantTaskCapture:
         if draft is None or not draft.title or (draft.due is None and not draft.untimed):
             return None
         try:
-            task = self.tasks.create(owner_id, draft.title, draft.due, False, None, draft.source)
+            task = self.tasks.create(
+                owner_id, draft.title, draft.due, False, draft.recurrence, draft.source
+            )
         except TaskError:
             return None
         self.store.discard_draft(owner_id, draft_id)
@@ -252,6 +269,10 @@ class AssistantTaskCapture:
 
     def has_pending(self, owner_id: int) -> bool:
         return self.store.get_pending(owner_id) is not None
+
+    @staticmethod
+    def format_recurrence(rule: str, lang: str) -> str:
+        return format_recurrence(rule, lang)
 
     def format_due(self, owner_id: int, due: datetime, lang: str) -> str:
         zone = self.tasks.owner_zone(owner_id)
