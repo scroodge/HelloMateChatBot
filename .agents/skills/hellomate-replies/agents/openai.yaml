@@ -1,0 +1,4 @@
+interface:
+  display_name: "HelloMate Replies"
+  short_description: "Draft routing, prompt changes and Eval Lab checks"
+  default_prompt: "Use $hellomate-replies to update reply behavior and verify the relevant regressions."

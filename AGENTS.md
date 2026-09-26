@@ -1,7 +1,100 @@
 # AGENTS.md
 
-Instructions for AI coding agents (OpenAI Codex, GitHub Copilot, Cursor,
-Windsurf, Amp, Devin) working in this repository. See <https://agentsmd.io>.
+Shared instructions for coding agents working in HelloMate. Read this file first;
+`CLAUDE.md` points here so the project rules have one source of truth.
+
+## Product and invariants
+
+HelloMate is an owner-controlled Telegram Business companion with a FastAPI Mini
+App. Contact replies are private drafts in the Suggest Inbox. Supported contact
+modes are `suggest` and `off`; legacy `auto` settings resolve to `suggest`.
+This applies to Business chats and ordinary direct contact chats. The owner-only
+`/assistant` flow may reply directly and has separate profile-scoped memory.
+Do not restore automatic contact sending from old README examples or phase plans.
+
+- Contact memory is keyed by the contact's `user_id`, not the owner's ID.
+- Genuine owner messages use `authored_by="owner"`; generated drafts must not
+  become genuine owner messages or teach owner style implicitly.
+- Preserve explicit approval for learning proposals and model promotion.
+  Shadow decisions and candidate evaluations are not production switches.
+- Read `CONTEXT.md` for product vocabulary. It describes domain intent, not proof
+  that every concept is implemented. Check services and tests for actual behavior.
+
+## Code map
+
+- `app/main.py`: Telegram application composition and service lifecycle.
+- `app/handlers/`: Telegram adapters; `incoming.py` is the shared contact pipeline.
+- `app/services/`: behavior and repository protocols; keep handlers/routes thin.
+- `app/services/reply_service.py`, `context_compiler.py`, `prompt_registry.py`:
+  reply generation, typed context selection, and versioned prompt policy.
+- `app/services/llm/`: providers, generation traces, resilience and fallback.
+  Configuration is in `app/config.py`; candidate experiments have separate settings.
+- `app/database/schema.py`: SQLAlchemy Core schema; `repositories/`: persistence;
+  `db.py`: synchronous engine and startup provisioning. Support SQLite and PostgreSQL.
+- `app/api/main.py`: API composition/lifespan in a separate thread; compare its
+  wiring with `app/main.py` when changing shared services.
+- `app/api/admin_routes.py`: admin endpoints; `auth.py`: Telegram initData validation.
+- `app/web/index.html`: Mini App with inline JavaScript, no Node build pipeline.
+- `app/services/background_worker.py`: leased, retryable DB-backed jobs;
+  inspect handler registration before assuming a task uses the durable queue.
+- `tests/`: pytest suite; `evals/` and `scripts/run_eval.py`: offline/live evaluation.
+
+See [task and test map](docs/agents/project-map.md) for focused entry points.
+
+## Development and verification
+
+Use Python 3.12 and `.venv/bin/python` from the repository root. Dependencies are
+in `requirements.txt`; formatter/linter settings are in `pyproject.toml`.
+Run focused tests during development. Before a code handoff, run applicable CI
+checks from `.github/workflows/ci.yml` and report pre-existing failures separately:
+
+```bash
+.venv/bin/python -m ruff check .
+.venv/bin/python -m black --check .
+.venv/bin/python -m pytest
+```
+
+For documentation/skill-only edits, validate links, skill frontmatter and diff;
+application tests are optional unless needed to verify a factual claim.
+For Mini App edits, syntax-check extracted inline scripts with `node --check` and
+check the affected UI flow. Do not introduce React/npm tooling for routine UI work.
+Bot translations are in `app/i18n/locales/{ru,en}.json`; keep keys aligned and
+follow the Mini App's existing translation mechanism for its inline strings.
+
+Schema changes require an Alembic revision chained to the current head and an
+upgrade test from the previous schema with representative data. Fresh database
+`create_all` tests alone do not exercise migrations. Use SQLite batch operations
+where needed; keep SQL portable. See the `hellomate-migrations` skill.
+
+## Privacy and external actions
+
+This is a public repository containing software for private conversations.
+Never commit real chats, owner IDs, tokens, private infrastructure addresses,
+owner-approved eval cases, or private reports. Use synthetic fixtures and
+placeholder IDs such as `100000001`. Do not print `.env` or credentials.
+Prefer local inference for contact data; a provider/fallback change can move that
+data elsewhere. Live inference requires the authorization described in the Eval gate.
+Changing an embedding model requires rebuilding incompatible recall/RAG vectors.
+
+Preserve unrelated worktree changes. Commit/push only when asked; retain the
+`Co-Authored-By` convention when making a requested commit. Deployment is a
+separate authorized operation; consult `docs/ITERATION_PIPELINE.md` then verify
+actual runtime state rather than treating a phase plan as deployment evidence.
+
+## Agent skills and project references
+
+Load skills only for the task they cover:
+
+- `.agents/skills/hellomate-replies/SKILL.md`: reply/context/provider/routing changes.
+- `.agents/skills/hellomate-migrations/SKILL.md`: schema and migration changes.
+- `.agents/skills/fastapi-python/SKILL.md`: this project's FastAPI/Mini App API work.
+- Other installed skills remain available for explicit or relevant workflows;
+  their presence does not make TypeScript, React, Supabase or Redis part of this app.
+
+Skill sources live in `.agents/skills/`; `.claude/skills/` uses links to those sources.
+Keep local adaptations there, without rewriting unrelated imported skills.
+Issue tracker: `docs/agents/issue-tracker.md`; labels: `docs/agents/triage-labels.md`;
+domain documentation: `docs/agents/domain.md` and `CONTEXT.md`.
 
 <!-- BEGIN sqz-agents-guidance (auto-installed by sqz init; remove this block to disable) -->
 

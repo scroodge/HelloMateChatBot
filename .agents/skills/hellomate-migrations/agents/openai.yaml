@@ -1,0 +1,4 @@
+interface:
+  display_name: "HelloMate Migrations"
+  short_description: "Portable schema changes and upgrade verification"
+  default_prompt: "Use $hellomate-migrations to implement a schema change and verify the upgrade path."
