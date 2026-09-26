@@ -22,6 +22,7 @@ zone that has DST (for example `Europe/Berlin`), because Minsk has none.
 | R8 | Title = text with the trigger phrase and the recognized time expression removed; empty title → ask for a title. |
 | R9 | DST: a nonexistent local time (spring-forward gap) shifts forward; an ambiguous one (fall-back) uses the first occurrence. |
 | R10 | The owner always sees the resolved result, for example "пятница, 2 октября, 10:00", and must confirm before anything is stored. |
+| R11 | Relative offsets ("через 2 дня", "через неделю", "in 2 hours") keep the current clock time; the default time of R4 applies only to date-only absolute and weekday forms. Title stripping (R8) removes the leading trigger word and connectors: `напомни (мне)`, `remind me (to)`, and a leading `to` after the time expression is removed. |
 
 ## Single phrases
 

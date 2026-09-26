@@ -24,11 +24,11 @@ and agentmemory; after any state change update both (rules in the backlog).
 
 Dependency order: the `Depends` column of BACKLOG.md is authoritative. WI-3.1 has no
 dependencies and can start at once; WI-1.1 needs WI-0.2; P1 and P2 run in parallel.
-The first shippable milestone is **M1 (trimmed after the 2026-09-26 review)**: WI-0.1a,
-WI-0.2, WI-1.1, WI-3.1 … WI-3.5, WI-3.11, WI-3.14, and WI-3.9 (voice) once transcription is
-verified: local model, reminders with reliable follow-up. M1 deliberately has no memory, no
-LLM extraction of tasks, no autonomy levels and no risk classes; those come when they have
-a user.
+The first shippable milestone is **M1 (trimmed after two reviews on 2026-09-26)**: WI-0.1a,
+WI-0.2, WI-2.5, WI-3.1 … WI-3.5, WI-3.11, WI-3.14, and WI-3.9 (voice) once transcription is
+verified: local model, reminders with reliable follow-up. M1 makes **no LLM call** at all, so
+WI-1.1 (provider settings) moved to M2. M1 deliberately has no memory, no LLM extraction of
+tasks, no autonomy levels and no risk classes; those come when they have a user.
 
 ---
 
@@ -45,8 +45,8 @@ Write `docs/assistant/BASELINE.md` sections A–E with file:line references, eac
   `record_user_message` in `voice.py`).
 - D. Database backend: **resolved on 2026-09-26 by a read-only check: production runs SQLite**
   (no infrastructure details in the repo). Remaining: document the SQLite settings actually in
-  effect (journal mode, busy timeout) and decide whether `db.py` should set WAL and a busy
-  timeout explicitly on every connection; note the int4 implication for PostgreSQL.
+  effect (journal mode, busy timeout); setting WAL and a busy timeout explicitly on every
+  connection is implemented by **WI-2.5**; note the int4 implication for PostgreSQL.
 - E. Voice: whether the configured provider's transcription endpoint exists in the target
   environment (Ollama `/api/transcribe` is unverified).
 Acceptance: A–E complete with references; open questions for the owner listed. No code change.
@@ -66,9 +66,9 @@ Already established by reading the code: `OpenAIProvider` posts to
 `{base_url}/v1/chat/completions`, so the OpenRouter base URL is `https://openrouter.ai/api`
 (confirm with a live call only with the owner's authorization). Remaining work: record this
 in BASELINE.md; add a provider test that mocks `httpx.AsyncClient` (`ResilientHttpClient` has
-no transport injection) and asserts URL and headers; confirm that the contact-specific stop
-sequences (`_STOP`) are not sent on assistant calls (see WI-1.1). Acceptance: documented base
-URL and a passing test.
+no transport injection) and asserts URL and headers. The check that contact-specific stop
+sequences (`_STOP`) are not sent on assistant calls belongs to WI-1.1 (it can only pass after
+that change). Acceptance: documented base URL and a passing test.
 
 ### WI-0.3 Baseline runs
 Run the full test suite and the Eval Lab fixture run; record pre-existing failures.
@@ -99,9 +99,14 @@ for items scheduled in Phases 1–5, or the item is dropped.
   The global fallback is **not** inherited; the assistant has a fallback only through
   `ASSISTANT_LLM_FALLBACK_*`. `ASSISTANT_LLM_MAX_TOKENS` is optional and inherits.
 - Validation: there is currently none for `LLM_PROVIDER` (any value other than `openai`
-  silently means Ollama). Add validation `ollama|openai` for the global setting and
-  `ollama|openai|anthropic` for `ASSISTANT_LLM_PROVIDER`. `anthropic` is assistant-only:
-  `EmbeddingService` and transcription have no Anthropic path.
+  silently means Ollama), and the production value was not verified. Add validation
+  `ollama|openai` for the global setting as a **warning first** (log and keep the current
+  behavior) so a production start cannot break; `ollama|openai|anthropic` is strict for
+  `ASSISTANT_LLM_PROVIDER`. `anthropic` is assistant-only: `EmbeddingService` and
+  transcription have no Anthropic path. In an explicit assistant group: provider and model are
+  required; the base URL is required for `ollama` and defaults to `https://api.openai.com` for
+  `openai` and `https://api.anthropic.com` for `anthropic`; an API key is required for
+  `openai` and `anthropic`.
 - `factory.py`: `build_llm_provider(config, pillar="contacts"|"assistant")`; new
   `anthropic_provider.py` (Messages API, system prompt separated, same resilience knobs).
   Make the stop sequences a constructor parameter: unchanged default for contacts, none for the
@@ -191,9 +196,21 @@ snooze, done, drop, recurring roll-forward), recurrence next-occurrence calculat
 timezone conversion via `ProfileService.effective_timezone(owner_id)` validated with
 `ZoneInfo` (invalid → configured default, logged once). Decisions: untimed tasks are allowed
 (`due_at` NULL, never pushed); a date-only task gets `assistant_default_time`; a recurring task
-is updated in place (no new row); `max_attempts` NULL means the setting. Tasks are
+is updated in place (no new row); `max_attempts` NULL means the setting (≥ 1). Tasks are
 **owner-level** (no active assistant profile needed) and **per owner** (`admin_user_ids` may
 hold several admins). This WI does **not** write `assistant_task_runs` (WI-3.12).
+Decisions that closed review gaps: `TaskService.create(owner_id, title, due_utc: datetime | None,
+date_only: bool, recurrence, source)` takes a **UTC-aware** datetime (the caller converts local
+time with the owner's zone); titles over 200 characters are rejected with a message, not
+truncated; recurrence grammar in M1 is `daily`, `weekdays` or `weekly:<one weekday>`; a recurring
+task never gets `completed_at`; `update`/edit follows the "edit `due_at`" row of ARCHITECTURE §5.2
+(reopening is unsupported); `id` is `Integer` autoincrement and `owner_id` `BigInteger`; the
+repository offers `insert`, `get`, `list_for_owner(filter)` and `update_where(id, expected: dict,
+values)` returning the row count (all conditional updates go through it); `lease_token` column.
+This WI also delivers `app/services/assistant_settings.py` with `AssistantSettings` (typed,
+defensive per-owner accessor over `bot_settings`: `<key>:<owner_id>`, defaults, invalid value →
+default plus one log line) and the injectable `Clock` (`now() -> aware UTC datetime`,
+constructor-injected into services), because WI-3.4, 3.11 and 3.14 all need them.
 Creates the migration and the upgrade-test helper (ARCHITECTURE §9).
 Acceptance: lifecycle and recurrence tests on an injected clock, including DST with an
 injected DST zone; migration upgrade test from head `99aabbccdde0`; owner isolation; string
@@ -208,9 +225,13 @@ this WI, imported lazily) only as a guarded fallback for the residue. The test s
 [DATE_CASES.md](DATE_CASES.md): rules R1–R10, 31 single phrases and 9 sentences, including
 the silent-failure cases. The grammar extracts the time expression from anywhere in the text
 and removes it; the remainder is the title (R8). The confirmation draft, its in-memory store
-and callback data follow ARCHITECTURE §5.1; callback handlers check task ownership
-(ARCHITECTURE §5.3). Commands work with no active assistant profile. `/pause` and `/resume`
-belong to WI-3.11.
+and callback data follow ARCHITECTURE §5.1 (including the pending-input state for every "ask"
+outcome and for "Изменить"); callback handlers check task ownership (ARCHITECTURE §5.3). The
+commands `/task done|drop|snooze|edit <id> …` also require `task.owner_id == caller` (an admin
+must not touch another admin's task); `/task edit <id> <when>` is the M1 edit path. An update
+that matches 0 rows answers "already changed". Title rules (DATE_CASES R8, R11): strip the
+leading trigger word and connectors (`мне`, `to`), keep the rest. Commands work with no active
+assistant profile. `/pause` and `/resume` belong to WI-3.11.
 Register handlers in `app/main.py`; route callbacks in `callbacks.py`.
 Acceptance: every row of DATE_CASES.md passes with an injected clock and zone; callback tests
 including a callback from a different admin on someone else's task; non-owner rejected;
@@ -235,16 +256,25 @@ question; covered with a fake LLM; part of the WI-1.6 eval set.
 ### WI-3.4 Action model, executor and log
 `app/services/assistant_actions.py`: frozen `Action` dataclasses and `ActionExecutor`
 implementing the state machine of ARCHITECTURE §5.2 (its table **is** the acceptance
-specification): pause check, quiet-hours and cap deferral with one aggregated log row, lease,
-send with a 10 s timeout, confirmation, failure classification (`RetryAfter`, network,
-`Forbidden`, `BadRequest`), callback-safe conditional updates, logging to `assistant_action_log`.
+specification): pause and blocked checks, quiet-hours and cap deferral with one aggregated,
+deduplicated log row (leased rows skipped), lease **with a token**, send with a 10 s
+`asyncio.wait_for` timeout, token-conditional confirmation with retry on a locked database,
+failure classification (`RetryAfter`, network, `Forbidden` → blocked flag, `BadRequest`), the
+storm digest as `NotifyOwner(kind="digest")` counted once against the cap, snooze buttons of
+15 min, 1 h and 3 h, i18n keys under `assistant.task.*`, `run_id` = uuid4 hex per tick,
+suppression reasons `paused`, `blocked`, `quiet_hours`, `cap`, `lease_lost`, logging to
+`assistant_action_log`. Uses `AssistantSettings` and `Clock` from WI-3.1.
 Risk classes and the autonomy policy are **not** part of M1 (Phase 4). Table + repository +
 migration.
 Acceptance: one test per row of the §5.2 table; concurrent lease test (two executors, one
 notification); a failed send leaves `attempts` unchanged and is retried with the stated
-backoff; a callback during an in-flight send is not overwritten; a simulated crash between
+backoff and its lease cleared; a snooze or a recurring Done pressed during an in-flight send is
+**not** overwritten by the send-ok update (token mismatch → 0 rows); a simulated crash between
 send and confirmation yields at most one duplicate per crash and never a lost reminder;
-deferral writes one log row per owner and window, not one per task per tick.
+deferral writes one log row per owner and window, not one per task per tick; a locked database
+during the lease skips the task, and during confirmation is retried and never counted as a
+failed send; the storm digest is not repeated on the next tick; a recurring task that gave up
+is rolled forward at its next occurrence.
 
 ### WI-3.5 Heartbeat tick
 `app/services/assistant_heartbeat_service.py` with the `Decider` protocol and `RuleDecider`
@@ -252,17 +282,20 @@ deferral writes one log row per owner and window, not one per task per tick.
 (snoozed-only owners included via `next_check_at`). `app/jobs/assistant_jobs.py` registers the
 60 s `JobQueue` job exactly as ARCHITECTURE §2 rule 5 (guard for `job_queue is None` like
 greetings). Sends via `context.bot`; writes `assistant_heartbeat_last_tick` and counters; NoOp
-ticks are not logged. Optional LLM wording is behind a setting and falls back to templated
-text on any error. The end-of-day digest is WI-3.14; ignore/pause logic is WI-3.11.
+ticks are not logged. Notification text is templated (no LLM in M1; optional LLM wording is an
+M2 item). The end-of-day digest is WI-3.14; ignore/pause logic is WI-3.11.
 Acceptance: table-driven `RuleDecider` tests (due, follow-up, last reminder, roll-forward of a
-recurring task that gave up, `gave_up_at` is set once and the task is not selected again);
+recurring task that gave up, `gave_up_at` is set once, a non-recurring gave-up task is not
+selected again, a recurring gave-up task is selected at its next occurrence);
 downtime-storm digest; the tick survives an exception in one task and in one owner (others
 still processed); no LLM call in the default configuration; a restart test: overdue tasks are
 picked up by the first tick.
 
 ### WI-3.6 Mini App: Tasks and Activity
-Admin API endpoints (initData-auth, owner only): list/create/update/complete/snooze/drop
-tasks; list action log (paging, filters); read/write assistant settings (quiet hours,
+Admin API endpoints (initData-auth, owner only; every task endpoint scoped to the caller's own
+`owner_id`; assistant settings limited to a whitelist of keys scoped to the caller, because the
+existing `PUT /admin/settings/{key}` accepts any key from any admin): list/create/update/
+complete/snooze/drop tasks; list action log (paging, filters); read/write assistant settings (quiet hours,
 follow-up interval/attempts, caps, pause state).
 Mini App tabs "Tasks" and "Activity" with inline JS and existing i18n mechanism.
 Acceptance: API auth tests (`test_api_auth.py` pattern); `node --check`; manual UI check.
@@ -293,7 +326,11 @@ Depends on WI-3.3 and WI-0.1a (E: transcription availability); **blocked until t
 transcription path is verified** in the target environment. In `voice.py`, after
 transcription and **before** `memory_service.record_user_message` and the Suggest Inbox draft,
 an owner transcript that starts with a trigger phrase goes to task capture (the confirmation
-shows the transcript). Non-trigger voice keeps today's behavior. Routing voice to an active
+shows the transcript). For an admin in the private direct chat with triggers enabled the
+handler must transcribe **before** the existing `reply_mode == "off"` early return (today that
+return drops owner voice when the global reply mode is `off`); add an `is_business_update`
+guard like `assistant_command` has. The pending-input check of ARCHITECTURE §5.1 comes first.
+Non-trigger voice keeps today's behavior (including `off`: the transcript is then discarded). Routing voice to an active
 assistant profile is a separate later item. Also resolve the `reply_mode = "auto"` fallback
 in `voice.py` so no path can send to a contact (report to the owner; fix under the contact
 pillar's rules). Acceptance: trigger voice never lands in contact memory or the Suggest
@@ -309,7 +346,9 @@ and finished task runs after a configurable age. Acceptance: wipe leaves contact
 Owner-level ignored streak, interval multiplication, auto-pause, `/pause <N>m|<N>h|<N>d|until
 HH:MM` (max 30 days), `/resume` (answers with a digest of due and overdue tasks), one message on
 auto-pause; all exactly as ARCHITECTURE §5.2 ("Ignored notifications"). Any task button or
-task command resets the streak and clears auto-pause.
+task command resets the streak and clears auto-pause; a past `until HH:MM` means tomorrow. The
+`assistant_blocked` flag (bot blocked by the owner) is separate and is cleared by **any**
+inbound owner update (register a cheap early handler for this).
 Acceptance: table-driven tests including grammar errors of `/pause`; paused owners get no
 pushes but `/tasks` still lists everything; the streak is per owner, not per task.
 
@@ -325,14 +364,16 @@ mood entries as a journal the assistant can reference, `/remember` notes as assi
 memory candidates (reuse before building `assistant_memories`), weather in daily digests.
 
 ### WI-3.14 End-of-day digest (M1)
-Once per owner-local day at `assistant_digest_time`: overdue and gave-up tasks (up to 10) with
-buttons Done / Tomorrow / Drop, exactly as ARCHITECTURE §5.2. Not sent to paused owners; counts
+Depends on WI-3.5 and WI-3.11 (pause and blocked state). Once per owner-local day at
+`assistant_digest_time` (trigger `>=`, its own owner selector, "overdue" = gave-up or overdue by
+more than one local day, date written after a confirmed send): up to 10 tasks with buttons
+Done / Tomorrow / Drop, exactly as ARCHITECTURE §5.2. Not sent to paused owners; counts
 as one notification against the daily cap; `assistant_last_digest_date` prevents repeats.
 Acceptance: one digest per day across restarts; nothing sent when there is nothing overdue;
 "Tomorrow" moves `next_check_at` to the next day's default time and resets attempts.
 
 ### WI-1.6 Assistant eval sets
-Synthetic ru/en cases for task parsing (start from the ADR 0004 table: dates, relative times,
+Synthetic ru/en cases for task parsing (start from DATE_CASES.md: dates, relative times,
 ambiguities, DST, silent-failure classes) and for the
 memory filter (store/skip); an offline runner beside Eval Lab reporting accuracy and
 failures. Acceptance: runs in CI without network; a regression drops the score visibly.

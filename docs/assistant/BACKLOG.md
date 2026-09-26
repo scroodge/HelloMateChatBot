@@ -26,9 +26,10 @@ Statuses: `todo` · `in-progress` · `blocked` · `done` · `dropped`.
 ## Milestones
 
 - **M0 — Documentation and baseline:** P0 items.
-- **M1 — Local assistant with task follow-up (trimmed after review):** WI-0.1a, WI-0.2,
-  WI-1.1, WI-3.1 … WI-3.5, WI-3.11, WI-3.14, and WI-3.9 (voice) once transcription is
-  verified. No memory, no LLM task extraction, no autonomy levels, no risk classes.
+- **M1 — Local assistant with task follow-up (trimmed after two reviews):** WI-0.1a, WI-0.2,
+  WI-2.5, WI-3.1 … WI-3.5, WI-3.11, WI-3.14, and WI-3.9 (voice) once transcription is
+  verified. M1 makes no LLM call (WI-1.1 moved to M2); no memory, no LLM task extraction, no
+  autonomy levels, no risk classes.
 - **M2 — Memory and observability:** WI-1.2 … WI-1.4, WI-2.x, WI-3.6, WI-3.7.
 - **M3 — Tools and extensions:** Phases 4–5.
 
@@ -40,14 +41,15 @@ Statuses: `todo` · `in-progress` · `blocked` · `done` · `dropped`.
 | DOC-2 | BORROWED_SOLUTIONS, BACKLOG, agent rules in AGENTS.md | P0 | done | DOC-1 | — | 2026-09-26 | Syne is Apache-2.0; Mitra has no license |
 | DOC-3 | Apply plan-review fixes to docs (timezone, multi-owner, owner-level tasks, delivery, M1 scope) | P0 | done | DOC-2 | — | 2026-09-26 | Review findings in agentmemory |
 | DOC-4 | Docs cleanup, ADR 0004 (date parsing), docs/assistant/README.md | P0 | done | DOC-3 | — | 2026-09-26 | Removed PHASE_6_7_PLAN, PROJECT_ANALYSIS, PERSONAL_ASSISTANT_PLAN, memory/project_business_reply_mode (all in git history) |
-| DOC-5 | Apply independent readiness review: state machine, DATE_CASES, routing, UTC format, BigInteger, provider inheritance | P0 | done | DOC-4 | — | 2026-09-26 | Reviewer verdict was NOT READY; fixes applied, second review pending |
+| DOC-5 | Apply independent readiness review: state machine, DATE_CASES, routing, UTC format, BigInteger, provider inheritance | P0 | done | DOC-4 | — | 2026-09-26 | Reviewer verdict was NOT READY; fixes applied |
+| DOC-6 | Apply second readiness review (READY WITH FIXES): lease token, recurring give-up, storm digest, blocked flag, pending input, settings accessor, migration recipe, voice `off` ordering, WI-1.1 moved to M2 | P0 | done | DOC-5 | — | 2026-09-26 | A short third check is advisable once WI-0.1a is done |
 | WI-0.1a | Baseline facts for M1 (isolation audit, time, routing, DB backend question, voice transcription) | P0 | todo | — | — | 2026-09-26 | Writes `BASELINE.md` A–E; DB backend resolved 2026-09-26 (production = SQLite, alembic head = repo head, deployed commit = repo HEAD); still to document: journal mode and busy timeout |
 | WI-0.1b | Full gap table + ADR 0005 (memory storage choice) | P0 | todo | WI-0.1a | — | 2026-09-26 | M2; covers greetings, mood, `/remember`, weather; proposes structural isolation |
 | WI-0.2 | OpenRouter/OpenAI-compatible URL check | P0 | todo | — | — | 2026-09-26 | |
 | WI-0.3 | Baseline test + Eval Lab run | P0 | todo | — | — | 2026-09-26 | |
 | WI-0.4 | Attribution decision (NOTICE file, repo license check) | P0 | todo | — | — | 2026-09-26 | Needed only if Syne code is copied |
 | WI-0.5 | Verify README-only borrowed items (S9–S12, M6) in source | P0 | todo | — | — | 2026-09-26 | history tools, cmd_repair/memory, shell_guard, fetch_url, loop_detection, mcp_manager |
-| WI-1.1 | Per-pillar provider settings (+ anthropic provider) | P1 | todo | WI-0.2 | — | 2026-09-26 | ADR 0003: group-wise inheritance, anthropic assistant-only, no fallback inheritance, configurable stop sequences, provider close on shutdown |
+| WI-1.1 | Per-pillar provider settings (+ anthropic provider) | P1 | todo | WI-0.2 | — | 2026-09-26 | M2 (M1 makes no LLM call); ADR 0003: group-wise inheritance, anthropic assistant-only, no fallback inheritance, configurable stop sequences, provider close on shutdown |
 | WI-1.2 | Assistant context compiler | P1 | todo | — | — | 2026-09-26 | |
 | WI-1.3 | Assistant memory (append-only, recall-time conflicts, decay v3) | P1 | todo | WI-0.1b | — | 2026-09-26 | Updated per BORROWED S1–S7 |
 | WI-1.4 | Assistant history search/expand | P1 | todo | WI-0.5 | — | 2026-09-26 | |
@@ -58,7 +60,7 @@ Statuses: `todo` · `in-progress` · `blocked` · `done` · `dropped`.
 | WI-3.2 | `/task` commands, buttons, time parser | P3 | todo | WI-3.1 | — | 2026-09-26 | ADR 0004: own grammar + guarded `dateparser~=1.4` fallback |
 | WI-3.3 | Trigger-phrase capture (text) with confirmation | P3 | todo | WI-3.2, WI-0.1a | — | 2026-09-26 | M1; runs before assistant/contact routing; independent of `ai_replies_enabled` |
 | WI-3.3b | LLM extraction of tasks (free-form, active chat) | P3 | todo | WI-3.3, WI-1.1, WI-1.6 | — | 2026-09-26 | M2 |
-| WI-3.14 | End-of-day digest | P3 | todo | WI-3.5 | — | 2026-09-26 | M1 |
+| WI-3.14 | End-of-day digest | P3 | todo | WI-3.5, WI-3.11 | — | 2026-09-26 | M1 |
 | WI-3.4 | Action model, executor, action log | P3 | todo | WI-3.1 | — | 2026-09-26 | |
 | WI-3.5 | Heartbeat tick (RuleDecider) | P3 | todo | WI-3.4 | — | 2026-09-26 | Runs in bot JobQueue |
 | WI-3.6 | Mini App: Tasks and Activity | P3 | todo | WI-3.4 | — | 2026-09-26 | |
@@ -67,12 +69,12 @@ Statuses: `todo` · `in-progress` · `blocked` · `done` · `dropped`.
 | WI-3.9 | Voice input for the assistant (dictate tasks) | P3 | blocked | WI-3.3, WI-0.1a | — | 2026-09-26 | Blocked until the transcription endpoint is verified in the target environment; routing must precede `record_user_message` in `voice.py` |
 | WI-3.10 | Export, full delete and retention of assistant data | P3 | todo | WI-3.4 | — | 2026-09-26 | Action-log pruning included |
 | WI-3.11 | Backoff on ignored notifications, auto-pause, `/pause` `/resume` | P3 | todo | WI-3.5 | — | 2026-09-26 | Part of M1 |
-| WI-3.12 | Task run history (recurring series, statistics) | P3 | todo | WI-3.1 | — | 2026-09-26 | `assistant_task_runs` |
+| WI-3.12 | Task run history (recurring series, statistics) | P3 | todo | WI-3.1, WI-3.4 | — | 2026-09-26 | `assistant_task_runs` |
 | WI-3.13 | Unify greetings, mood and notes with the assistant | P3 | todo | WI-0.1b | — | 2026-09-26 | Scope decided by the WI-0.1b gap table |
 | WI-1.6 | Assistant eval sets (task parsing ru/en, memory filter) | P1 | todo | WI-0.3 | — | 2026-09-26 | Synthetic, offline, alongside Eval Lab |
 | WI-2.3 | Per-pillar cloud budget guard and usage view | P2 | todo | WI-1.1 | — | 2026-09-26 | Uses `generation_runs` token counts |
 | WI-2.4 | Local-model priority for contact drafts over assistant calls | P2 | todo | WI-1.1 | — | 2026-09-26 | Shared Ollama contention |
-| WI-2.5 | SQLite hardening: WAL, busy timeout, BEGIN IMMEDIATE for leases, online backup check | P2 | todo | WI-0.1a | — | 2026-09-26 | Should land before or with WI-3.4 (lease); prod = SQLite |
+| WI-2.5 | SQLite hardening: WAL, busy timeout, BEGIN IMMEDIATE for leases, online backup check | P2 | todo | WI-0.1a | — | 2026-09-26 | M1; must land before or with WI-3.4 (lease); prod = SQLite |
 | WI-2.6 | Vectorized, off-loop similarity search (numpy or cached matrix) | P2 | todo | — | — | 2026-09-26 | Measured: 0.12 s/1k vectors pure Python; largest contact ~3k vectors, blocks event loop |
 | WI-4.1 | Tool registry | P4 | todo | WI-3.4 | — | 2026-09-26 | Spec after M1 use |
 | WI-4.2 | Consent Gate | P4 | todo | WI-4.1 | — | 2026-09-26 | BORROWED S8 |
@@ -83,6 +85,12 @@ Statuses: `todo` · `in-progress` · `blocked` · `done` · `dropped`.
 ## Change log
 
 - 2026-09-26: backlog created; DOC-1, DOC-2 completed.
+- 2026-09-26: second readiness review (verdict READY WITH FIXES) applied (DOC-6): lease token
+  and 0-row discard for callbacks during a send, recurring give-up sets the next occurrence,
+  storm digest transition and digest selector, `assistant_blocked` flag, pending-input state,
+  `AssistantSettings`/`Clock` in WI-3.1, working migration-test recipe, voice `off` ordering,
+  settings API whitelist, WI-1.1 moved to M2, WI-2.5 into M1, stale ADR range and dependency
+  mismatches fixed. Production DB verified: SQLite.
 - 2026-09-26: independent readiness review (verdict NOT READY) applied (DOC-5): task state
   machine in ARCHITECTURE 5.2, DATE_CASES.md, trigger-based routing decision, UTC text format,
   BigInteger ids, group-wise provider inheritance, M1 re-scoped (WI-0.1a, WI-3.14, WI-3.3

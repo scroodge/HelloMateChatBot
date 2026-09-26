@@ -1,7 +1,7 @@
 # Personal assistant: architecture
 
 Status: design, 2026-09-26. Nothing here is implemented unless stated. Decisions are in
-`docs/adr/0001`–`0003`; work items are in [IMPLEMENTATION_SPEC.md](IMPLEMENTATION_SPEC.md).
+`docs/adr/0001`–`0004`; work items are in [IMPLEMENTATION_SPEC.md](IMPLEMENTATION_SPEC.md).
 Verified facts about the current code are marked **(current)**.
 
 ## 1. Current state (verified 2026-09-26)
@@ -45,19 +45,29 @@ Verified facts about the current code are marked **(current)**.
   format (see §4) and are never compared with existing columns. **(current)**
 - `AssistantService.enabled` equals `config.ai_replies_enabled` (default false). Tasks and
   the heartbeat must not depend on that flag. **(current)**
-- `voice.py` records the transcript into `memory_service` and creates the Suggest Inbox
-  draft immediately after transcription, before any routing; new routing has to run before
-  those two steps. Its `reply_mode = "auto"` fallback (used only when the settings service
+- `voice.py` returns early on `reply_mode == "off"` **before** transcription (the owner's
+  direct chat resolves its reply mode like a contact, so a global `off` silently drops owner
+  voice), has no `is_business_update` guard, and records the transcript into `memory_service`
+  and creates the Suggest Inbox draft immediately after transcription; owner routing has to run
+  before the `off` return and before those two steps. Its `reply_mode = "auto"` fallback (used only when the settings service
   is missing) is inconsistent with the drafts-only invariant. **(current)**
 - The API thread and `BackgroundWorker` start only when `MINI_APP_URL` or `MINI_APP_DEV` is
   set (`app/main.py`). **(current)**
 - Both LLM providers apply contact-specific stop sequences (`"\nКонтакт:"`, `"\nReply:"`
-  …) to every call, assistant calls included; the OpenAI provider posts to
+  …) to every call, assistant calls included (the OpenAI provider skips them only for models
+  that use `max_completion_tokens`, such as the gpt-5 family); the OpenAI provider posts to
   `{base_url}/v1/chat/completions` (OpenRouter base URL: `https://openrouter.ai/api`). **(current)**
 - All existing `user_id` columns are `Integer` (int4 on PostgreSQL) while the assistant
   memory key is `-(10_000_000_000_000 + profile_id)`. That works on SQLite (production) and
-  would overflow on PostgreSQL, so the negative-key convention must be replaced by structural
-  isolation before any PostgreSQL move. SQL stays portable and new tables use `BigInteger`. **(current)**
+  would overflow on PostgreSQL, and so do real Telegram user ids above 2^31 (some production
+  ids exceed it): a PostgreSQL move needs a BigInteger migration of every id column and a
+  structural replacement of the negative-key convention. SQL stays portable and new tables use
+  `BigInteger` for Telegram ids (surrogate `id` primary keys stay `Integer`: a BigInteger primary
+  key does not autoincrement on SQLite). **(current)**
+- The admin API `PUT /admin/settings/{key}` writes any `bot_settings` key for any admin with no
+  validation, and `GET /admin/settings` returns every key, including other owners' assistant
+  state. Assistant state must therefore be parsed defensively, and WI-3.6 must whitelist keys and
+  scope them to the caller. **(current)**
 - No test exercises `alembic upgrade`; `tests/test_migrations.py` only checks `create_all`. **(current)**
 - Semantic recall stores float32 blobs (dimension 1,024, 4 KB each) in
   `conversation_message_embeddings`, loads all vectors of one contact and scores them with a
@@ -122,6 +132,7 @@ Rules:
 | `app/services/assistant_directives_service.py` | Persona/purpose/goal/standing instruction CRUD |
 | `app/services/assistant_task_service.py` | `TaskService`: lifecycle, recurrence, snooze, timezone handling, in-memory task drafts |
 | `app/services/assistant_time_grammar.py` | Pure ru/en time grammar and guarded `dateparser` fallback (ADR 0004) |
+| `app/services/assistant_settings.py` | `AssistantSettings`: typed, defensive per-owner accessor over `bot_settings` (`<key>:<owner_id>`, defaults, parsing) and the injectable `Clock` |
 | `app/services/assistant_actions.py` | Action dataclasses, risk classes, `ActionExecutor` |
 | `app/services/assistant_heartbeat_service.py` | Tick pipeline, `Decider` protocol, `RuleDecider` |
 | `app/jobs/assistant_jobs.py` | `register_assistant_jobs(application, config)` |
@@ -141,7 +152,7 @@ use local offsets or naive values: never compare across them. Columns that hold 
 user ids (`owner_id`) are `BigInteger`.
 
 `assistant_tasks`
-- id PK; owner_id BIGINT (one of `admin_user_ids`); profile_id int null (optional metadata)
+- id INTEGER PK autoincrement; owner_id BIGINT (one of `admin_user_ids`); profile_id int null (optional metadata)
 - title text (≤200); notes text null; origin_ref text null (for example a suggestion id)
 - due_at text null (UTC; null = untimed task, never pushed); recurrence text null
   (`daily` | `weekdays` | `weekly:MON`…); a date-only task gets `assistant_default_time` (09:00)
@@ -152,7 +163,8 @@ user ids (`owner_id`) are `BigInteger`.
 - attempts int default 0 (confirmed sends in the current cycle); max_attempts int null
   (null = setting `assistant_followup_max_attempts`); failure_count int default 0
   (consecutive failed sends); last_notified_at text null; gave_up_at text null;
-  lease_until text null
+  lease_until text null; lease_token text null (random 8 hex characters per lease). `max_attempts`
+  is at least 1; 1 means a single message worded as the last reminder
 - source text: `command` | `chat` | `voice` | `miniapp` | `proposal`
 - created_at, updated_at, completed_at
 - indexes: (owner_id, status, next_check_at), (owner_id, due_at)
@@ -186,8 +198,10 @@ from `ProfileService.effective_timezone(owner_id)`), `assistant_followup_interva
 `assistant_backoff_factor`=2, `assistant_pause_after_ignored`=3,
 `assistant_default_time`=`09:00`, `assistant_digest_time`=`20:00`,
 `assistant_task_triggers_enabled`=1, `assistant_paused_until` (empty),
-`assistant_auto_paused` (0/1), `assistant_ignored_streak` (int),
-`assistant_last_digest_date` (local date), `assistant_monthly_budget_usd` (empty = no cloud spend
+`assistant_auto_paused` (0/1), `assistant_blocked` (0/1, set on `Forbidden`),
+`assistant_quiet_hours_allow_due`=0 (0 = explicit-time reminders inside quiet hours are
+deferred to the end of the window), `assistant_last_deferral` (window end already logged),
+`assistant_ignored_streak` (int), `assistant_last_digest_date` (local date), `assistant_monthly_budget_usd` (empty = no cloud spend
 allowed beyond local), `assistant_autonomy_level`=0 (introduced in Phase 4),
 `assistant_allow_contact_signals`=0. Keys are per owner (`<key>:<owner_id>`), as
 `assistant_active:<owner_id>` already is. Secrets never live here.
@@ -208,7 +222,13 @@ allowed beyond local), `assistant_autonomy_level`=0 (introduced in Phase 4),
    message within 5 minutes replaces the draft.
 3. LLM extraction (`assistant_task_parse`) for free-form phrases without a trigger is **not** in
    M1 (WI-3.3b), and will use the same confirmation.
-4. Mini App form.
+4. Pending input: every "ask" outcome (R5 "ночью", R6, R7 "когда?", empty title) and the
+   "Изменить" flow keep a `PendingInput {owner_id, kind: ask_when|ask_title|edit_draft,
+   draft_id, expires_at (5 min)}` in memory (`bot_data`). It is checked **first** for owner text
+   and voice in `messages.py` and `voice.py` (after the admin check, before trigger detection
+   and before assistant/contact routing): the next owner message is consumed by task capture;
+   `/cancel` clears it; a restart drops it ("expired, send it again").
+5. Mini App form.
 
 ### 5.2 Heartbeat tick and task state machine (authoritative)
 ```
@@ -223,25 +243,29 @@ AND (lease_until IS NULL OR lease_until <= now)`. The decider chooses *what* to 
 | Event | Effect (updates are conditional on `status='open'`) |
 |---|---|
 | create | `due_at` given → `next_check_at = due_at`; untimed → `next_check_at = NULL` |
+| edit `due_at` (`/task edit`, Mini App) | `due_at = next_check_at = new`, `attempts=0, failure_count=0, gave_up_at=NULL`, lease cleared; only for `status='open'`; reopening a done or dropped task is not supported in M1 |
 | owner paused (manual or auto) | owner skipped; nothing leased, nothing logged per task |
-| quiet hours or daily cap reached | no lease; one batch UPDATE moves `next_check_at` to the end of the window (or next local midnight); **one** log row per owner and window (`deferred:quiet_hours` / `deferred:cap`, with the count); nothing is dropped |
-| lease | `UPDATE … SET lease_until=now+120s WHERE id=? AND status='open' AND next_check_at=<value read this tick> AND (lease_until IS NULL OR lease_until<=now)`; rowcount 0 → skip |
-| send ok | `attempts+=1, failure_count=0, last_notified_at=now, lease_until=NULL`; if `attempts < max_attempts`: `next_check_at = now + interval × factor^min(streak,3)`; else `next_check_at=NULL, gave_up_at=now` (the last message says "last reminder"; the task stays open and appears in the digest) |
-| send failed: `RetryAfter(n)` | `failure_count+=1, next_check_at=now+n+1s, lease_until=NULL`; `attempts` unchanged |
-| send failed: network/timeout | `failure_count+=1, next_check_at=now+[30s,2m,10m,30m][min(failure_count,4)-1]`; `attempts` unchanged |
-| send failed: `Forbidden` (bot blocked) | delivery is impossible: set auto-pause, log `failed:forbidden` once; `attempts` unchanged |
-| send failed: `BadRequest` | `failure_count+=1`, retry after the follow-up interval; at 5 failures `next_check_at=NULL` and log `failed:giving_up` |
+| quiet hours or daily cap reached | no lease; one batch UPDATE moves `next_check_at` to the end of the window (or next local midnight) **skipping currently leased rows**; **one** log row per owner and window (`deferred:quiet_hours` / `deferred:cap`, with the count), deduplicated through `assistant_last_deferral:<owner>` = the window end; nothing is dropped. Explicit-time reminders inside quiet hours are deferred too unless `assistant_quiet_hours_allow_due=1` |
+| lease | `UPDATE … SET lease_until=now+120s, lease_token=<random 8 hex> WHERE id=? AND status='open' AND next_check_at=<value read this tick> AND (lease_until IS NULL OR lease_until<=now)`; rowcount 0 → skip; a locked database → skip and change nothing |
+| send ok | `UPDATE … WHERE id=? AND status='open' AND lease_token=<mine>`: `attempts+=1, failure_count=0, last_notified_at=now, lease_until=NULL, lease_token=NULL`; if `attempts < max_attempts`: `next_check_at = now + interval × factor^min(streak,3)`; else `gave_up_at=now` and `next_check_at = NULL` for a non-recurring task or **the next occurrence** for a recurring one (the last message says "last reminder"; the task stays open and appears in the digest). 0 rows matched (the owner acted, or the lease was lost) → nothing changes. A locked database → retry this confirmation up to 3 times, 200 ms apart, each in its own short transaction; if it still fails, log `failed:confirm` and let the lease expire (one duplicate at worst); never treat it as a failed send |
+| send failed: `RetryAfter(n)` | same token condition: `failure_count+=1, next_check_at=now+n+1s, lease_until=NULL, lease_token=NULL`; `attempts` unchanged |
+| send failed: network/timeout | same token condition: `failure_count+=1, next_check_at=now+[30s,2m,10m,30m][min(failure_count,4)-1], lease cleared`; `attempts` unchanged |
+| send failed: `Forbidden` (bot blocked) | set `assistant_blocked:<owner>=1` (separate from the pauses), clear the lease, log `failed:forbidden` once per blocked period; no further sends to this owner except one probe every 6 h; **any** inbound update from the owner (message, command, callback, `/start`) clears the flag; the "paused" notice is not attempted while blocked; `attempts` unchanged |
+| send failed: `BadRequest` | same token condition: `failure_count+=1`, lease cleared, retry after the follow-up interval; at 5 failures `next_check_at=NULL` and log `failed:giving_up` |
+| storm: more than 5 due for one owner in one tick | one digest message (`NotifyOwner(kind="digest")`, counts as **one** notification against the cap) lists up to 10 tasks and "and N more — /tasks"; every task counted in it (not only the shown ones) gets the send-ok update under its own lease, so the next tick does not repeat the digest |
 | crash after send, before confirmation | the lease expires after 120 s, the task is selected again: at most **one** duplicate per crash (the text carries the task id) |
-| button Done, non-recurring | `status='done', completed_at=now, next_check_at=NULL, lease_until=NULL` |
-| button Done, recurring | next occurrence after `max(now, due_at)` in the owner's zone → `due_at = next_check_at = that`, `attempts=0, failure_count=0, gave_up_at=NULL` (M1 does not record the skipped occurrence; WI-3.12 does) |
-| button Snooze N | `next_check_at=now+N, attempts=0, gave_up_at=NULL` |
-| button Drop | `status='dropped', next_check_at=NULL` |
-| recurring task that gave up when its next occurrence comes | `RuleDecider` emits `UpdateTask(roll_forward)`: `due_at=next occurrence, attempts=0, gave_up_at=NULL`; the old occurrence counts as missed |
+| button Done, non-recurring | `status='done', completed_at=now, next_check_at=NULL`, lease cleared |
+| button Done, recurring | next occurrence after `max(now, due_at)` in the owner's zone → `due_at = next_check_at = that`, `attempts=0, failure_count=0, gave_up_at=NULL`, lease cleared (M1 does not record the skipped occurrence and leaves `completed_at` empty; WI-3.12 adds runs) |
+| button Snooze N | `next_check_at=now+N, attempts=0, failure_count=0, gave_up_at=NULL`, lease cleared |
+| button Drop | `status='dropped', next_check_at=NULL`, lease cleared |
+| recurring task that gave up, when its next occurrence comes | the task is selectable again because give-up set `next_check_at` to that occurrence; `RuleDecider` sees `gave_up_at` set and emits `UpdateTask(roll_forward)`: `due_at = next_check_at = that occurrence, attempts=0, failure_count=0, gave_up_at=NULL`; the old occurrence counts as missed |
 
-The send-ok update also carries `WHERE status='open'`: if the owner pressed a button while the
-message was in flight it affects 0 rows and is ignored. Callback updates additionally require
-`owner_id = caller`. Wording by attempt: 1 → due; 2 … max−1 → follow-up with escalating
-text; max → "last reminder".
+Every callback and edit update clears `lease_until` and `lease_token` and requires
+`status='open' AND owner_id = caller`. Because the in-flight send's confirmation requires its
+own `lease_token`, a snooze (or a recurring Done) pressed during a send is never overwritten
+by the send-ok update: it matches 0 rows and is discarded. A callback whose update matches 0
+rows answers "already changed". Wording by attempt: 1 → due; 2 … max−1 → follow-up with
+escalating text; max → "last reminder".
 `RuleDecider` (v1) maps a selected task to `NotifyOwner(kind=due|followup|last)` by
 `attempts`, or to `UpdateTask(roll_forward)`, or `NoOp`. It calls no model. Quiet hours, caps,
 pauses and leases are the executor's job, not the decider's.
@@ -259,11 +283,14 @@ any /task command or /resume continues"). `/pause <N>m|<N>h|<N>d|until HH:MM` (m
 sets `assistant_paused_until`; `/resume` clears both pauses and answers with a digest of
 due and overdue tasks. `/tasks` always lists everything.
 
-End-of-day digest (WI-3.14): once per local day at `assistant_digest_time` (20:00), if the owner
-is not paused and has overdue or gave-up tasks: one message with up to 10 tasks and buttons
-Done / Tomorrow (snooze to the next day's default time) / Drop; it counts as one notification
-against the daily cap; `assistant_last_digest_date` prevents repeats. Downtime storm: if more
-than 5 notifications are due for an owner in one tick, one digest replaces them.
+End-of-day digest (WI-3.14): a separate owner selector runs each tick (gave-up tasks have
+`next_check_at` NULL, so those owners are not in the tick's owner set): owners where local time
+is `>= assistant_digest_time` (20:00), `assistant_last_digest_date` is not today, the owner is
+neither paused nor blocked, and there are gave-up tasks or open tasks overdue by more than one
+local day (tasks still being followed up are not "overdue" here, so nobody is nudged twice).
+One message with up to 10 tasks and buttons Done / Tomorrow (snooze to the next day's default
+time) / Drop; it counts as one notification against the cap; `assistant_last_digest_date` is
+written **after** a confirmed send (a failed send is retried on the next tick).
 
 Day boundaries and quiet hours use the owner's zone from `ProfileService.effective_timezone`,
 validated with `ZoneInfo`; an invalid value falls back to the configured default and is logged
@@ -271,7 +298,16 @@ once. `notifications_today` = executed `NotifyOwner` rows in the action log sinc
 
 Logging: NoOp ticks are not logged. Logged events are `executed`, `deferred:*`, `suppressed:*`
 and `failed:*`, one row per event (deferrals aggregated). Each tick writes
-`assistant_heartbeat_last_tick` and simple counters.
+`assistant_heartbeat_last_tick` and simple counters. The `run_id` is a uuid4 hex per tick.
+
+Concurrency and time rules for SQLite: never SELECT and UPDATE in one transaction (in WAL mode
+a read transaction that upgrades to a write can fail immediately with SQLITE_BUSY): read, then
+write with a conditional UPDATE in a separate short transaction (`BEGIN IMMEDIATE`, WI-2.5).
+Synchronous database calls block the bot loop up to the busy timeout, so keep them short. Wall
+clock arithmetic across DST (quiet-hours ends, "next day at 09:00", the digest time) goes
+through one helper that converts local wall time with `zoneinfo`; do not add a `timedelta` to an
+aware local datetime. A clock that jumps backwards makes leases and `next_check_at` look far in
+the future and delays affected tasks by the size of the jump (documented, not corrected).
 
 ### 5.3 Notification buttons
 Inline buttons `task:done:<id>`, `task:snooze:<id>:<minutes>`, `task:drop:<id>`, routed by
@@ -349,11 +385,15 @@ attachment, URL or external fetch). Tools and MCP calls are `high` by default.
 - Eval sets for task parsing and memory filter (WI-1.6), runnable offline.
 - Time parser tests (ru/en, DST-safe using owner timezone).
 - Repository tests on SQLite. Migration upgrade test (no such test exists yet; the first WI
-  with a migration creates the helper `tests/test_migration_upgrade.py`): create a temporary
-  SQLite database, run `alembic upgrade 99aabbccdde0` (the current head at the time of
-  writing) via `alembic.command`, insert representative rows into existing tables with
-  SQLAlchemy Core, run `alembic upgrade head`, assert the new tables and columns exist and
-  the old rows are intact. Check `alembic/env.py` for how the database URL is supplied.
+  with a migration creates the helper `tests/test_migration_upgrade.py`). **Do not run
+  `alembic upgrade` from an empty database**: the baseline revision is a no-op and
+  `f7679ac2f520` alters `user_settings`, so an empty database fails. Working recipe: in a
+  temporary SQLite file run `metadata.create_all`, drop the tables (and columns, via batch
+  operations if needed) that the revision under test adds, `alembic stamp <previous head>`
+  (`99aabbccdde0` for the first assistant migration), insert representative rows into existing
+  tables with SQLAlchemy Core, run `alembic upgrade head`, assert the new tables/columns exist and
+  the old rows are intact. `script_location` is relative, so run from the repository root (or set
+  an absolute path in the test's `Config`); check `alembic/env.py` for how the URL is supplied.
 - Handler tests with fake bot for buttons/callbacks (owner-only enforcement).
 - Provider tests: inheritance, isolation (assistant provider change does not alter
   contact provider), anthropic and OpenAI-compatible request shapes.
