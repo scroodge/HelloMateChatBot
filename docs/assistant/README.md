@@ -34,7 +34,7 @@ added by Phase 0.
 - Fixed: timezone source, multi-admin, owner-level tasks (no active profile needed), voice
   in Phase 3, structural isolation of assistant rows.
 - Reliability: at-least-once delivery, backoff on ignored notifications, auto-pause, `/pause`.
-- M1 trimmed to tasks, follow-up, voice and pause; memory, autonomy levels and risk classes
+- M1 trimmed to tasks, follow-up and pause (voice deferred); memory, autonomy levels and risk classes
   come later.
 - Market signal: reminders and memory are commodity; OpenAI replaced the model-inferred
   Pulse with explicit scheduled tasks (June 2026). The unique value is the bridge to the

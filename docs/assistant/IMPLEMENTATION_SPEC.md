@@ -25,8 +25,8 @@ and agentmemory; after any state change update both (rules in the backlog).
 Dependency order: the `Depends` column of BACKLOG.md is authoritative. WI-3.1 has no
 dependencies and can start at once; WI-1.1 needs WI-0.2; P1 and P2 run in parallel.
 The first shippable milestone is **M1 (trimmed after two reviews on 2026-09-26)**: WI-0.1a,
-WI-0.2, WI-2.5, WI-3.1 … WI-3.5, WI-3.11, WI-3.14, and WI-3.9 (voice) once transcription is
-verified: local model, reminders with reliable follow-up. M1 makes **no LLM call** at all, so
+WI-0.2, WI-2.5, WI-3.1 … WI-3.5, WI-3.11 and WI-3.14 (voice, WI-3.9, is deferred: the owner uses
+Telegram's own voice-to-text and no transcription model is planned): local model, reminders with reliable follow-up. M1 makes **no LLM call** at all, so
 WI-1.1 (provider settings) moved to M2. M1 deliberately has no memory, no LLM extraction of
 tasks, no autonomy levels and no risk classes; those come when they have a user.
 
@@ -322,6 +322,9 @@ message text crosses the signal interface; extraction is Eval-gated (contact pil
 ### Items added by the 2026-09-26 review (the phase is in the ID)
 
 ### WI-3.9 Voice input for the assistant
+**Deferred by the owner on 2026-09-26; not in M1.** No transcription model will be used for now.
+The text below is kept for a later decision.
+
 Depends on WI-3.3 and WI-0.1a (E: transcription availability); **blocked until the configured
 transcription path is verified** in the target environment. In `voice.py`, after
 transcription and **before** `memory_service.record_user_message` and the Suggest Inbox draft,

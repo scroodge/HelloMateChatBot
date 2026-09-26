@@ -27,8 +27,8 @@ Statuses: `todo` · `in-progress` · `blocked` · `done` · `dropped`.
 
 - **M0 — Documentation and baseline:** P0 items.
 - **M1 — Local assistant with task follow-up (trimmed after two reviews):** WI-0.1a, WI-0.2,
-  WI-2.5, WI-3.1 … WI-3.5, WI-3.11, WI-3.14, and WI-3.9 (voice) once transcription is
-  verified. M1 makes no LLM call (WI-1.1 moved to M2); no memory, no LLM task extraction, no
+  WI-2.5, WI-3.1 … WI-3.5, WI-3.11 and WI-3.14. Voice (WI-3.9) is out of M1: the owner uses
+  Telegram's own voice-to-text and no transcription model is planned. M1 makes no LLM call (WI-1.1 moved to M2); no memory, no LLM task extraction, no
   autonomy levels, no risk classes.
 - **M2 — Memory and observability:** WI-1.2 … WI-1.4, WI-2.x, WI-3.6, WI-3.7.
 - **M3 — Tools and extensions:** Phases 4–5.
@@ -47,8 +47,8 @@ Statuses: `todo` · `in-progress` · `blocked` · `done` · `dropped`.
 | WI-0.1b | Full gap table + ADR 0005 (memory storage choice) | P0 | todo | WI-0.1a | — | 2026-09-26 | M2; covers greetings, mood, `/remember`, weather; proposes structural isolation |
 | WI-0.2 | OpenRouter/OpenAI-compatible URL check | P0 | done | — | — | 2026-09-26 | Base URL `https://openrouter.ai/api`; test `test_openai_provider_openrouter_base_url`; no live call (needs owner authorization); BASELINE.md §G |
 | WI-0.3 | Baseline test + Eval Lab run | P0 | done | — | — | 2026-09-26 | 310 tests pass; Eval Lab fixture 50/50; ruff/black show pre-existing findings (likely version drift), see BASELINE.md §F |
-| WI-0.4 | Attribution decision (NOTICE file, repo license check) | P0 | todo | — | — | 2026-09-26 | Needed only if Syne code is copied |
-| WI-0.5 | Verify README-only borrowed items (S9–S12, M6) in source | P0 | todo | — | — | 2026-09-26 | history tools, cmd_repair/memory, shell_guard, fetch_url, loop_detection, mcp_manager |
+| WI-0.4 | Attribution decision (NOTICE file, repo license check) | P0 | done | — | — | 2026-09-26 | Decision: copy nothing, reimplement algorithms; no NOTICE file; recorded in BORROWED_SOLUTIONS §5 |
+| WI-0.5 | Verify README-only borrowed items (S9–S12, M6) in source | P0 | done | — | — | 2026-09-26 | S9–S12 and M6 verified against source (Syne @993ed27, Mitra @eb870e3), no [README] left; `cmd_repair` is an install diagnostic, `syne/security.py` SSRF check not read |
 | WI-1.1 | Per-pillar provider settings (+ anthropic provider) | P1 | todo | WI-0.2 | — | 2026-09-26 | M2 (M1 makes no LLM call); ADR 0003: group-wise inheritance, anthropic assistant-only, no fallback inheritance, configurable stop sequences, provider close on shutdown |
 | WI-1.2 | Assistant context compiler | P1 | todo | — | — | 2026-09-26 | |
 | WI-1.3 | Assistant memory (append-only, recall-time conflicts, decay v3) | P1 | todo | WI-0.1b | — | 2026-09-26 | Updated per BORROWED S1–S7 |
@@ -66,7 +66,7 @@ Statuses: `todo` · `in-progress` · `blocked` · `done` · `dropped`.
 | WI-3.6 | Mini App: Tasks and Activity | P3 | todo | WI-3.4 | — | 2026-09-26 | |
 | WI-3.7 | Directives (with goal priority) | P3 | todo | WI-1.2 | — | 2026-09-26 | |
 | WI-3.8 | Commitment proposals from owner-authored messages + derived signals (off by default) | P3 | todo | WI-3.5 | — | 2026-09-26 | Bridge between pillars; contact text never creates tasks directly |
-| WI-3.9 | Voice input for the assistant (dictate tasks) | P3 | blocked | WI-3.3, WI-0.1a | — | 2026-09-26 | Blocked until the transcription endpoint is verified in the target environment; routing must precede `record_user_message` in `voice.py` |
+| WI-3.9 | Voice input for the assistant (dictate tasks) | P3 | blocked | WI-3.3, WI-0.1a | — | 2026-09-26 | Deferred by the owner 2026-09-26: no in-bot transcription model for now (Telegram-side voice-to-text is used); out of M1. Revisit only if that changes; routing must then precede `record_user_message` in `voice.py` |
 | WI-3.10 | Export, full delete and retention of assistant data | P3 | todo | WI-3.4 | — | 2026-09-26 | Action-log pruning included |
 | WI-3.11 | Backoff on ignored notifications, auto-pause, `/pause` `/resume` | P3 | todo | WI-3.5 | — | 2026-09-26 | Part of M1 |
 | WI-3.12 | Task run history (recurring series, statistics) | P3 | todo | WI-3.1, WI-3.4 | — | 2026-09-26 | `assistant_task_runs` |

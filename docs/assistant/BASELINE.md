@@ -97,13 +97,17 @@ and the `off` mode return at `:41-42` must not swallow an owner's task voice not
   Conclusion: WI-3.9 (voice tasks) needs either a verified provider endpoint or a local model
   (e.g. `faster-whisper`, not installed). It stays gated behind the M1 verification step.
 
-### Open questions for the owner
+### Owner answers (2026-09-26)
 
-1. Which transcription backend is available in production (OpenAI key, a local Whisper service,
-   or none)? This decides whether WI-3.9 is in M1.
-2. Which chat model or provider does production use today (`LLM_PROVIDER` was not verified)?
-3. Should the owner's voice notes continue to feed the contact pipeline, or always go to the
-   assistant once tasks exist?
+1. Transcription: none in the bot. The owner uses Telegram's own voice-to-text, so **WI-3.9 is
+   deferred and out of M1**; `faster-whisper` is not needed. The existing `voice.py` contact path
+   is unchanged.
+2. Production has a local Ollama-style chat model and a `bge-m3` embedding model configured
+   through `LLM_MODEL` and `LLM_EMBEDDING_MODEL` (exact names are kept in private memory, not
+   here). M1 makes no LLM call; WI-1.1 (M2) must keep this group working unchanged.
+
+Still open: should the owner's voice notes keep feeding the contact pipeline? Only relevant if
+WI-3.9 is revived.
 
 ## G. Provider compatibility (WI-0.2)
 
@@ -140,4 +144,4 @@ in an assistant PR; check only changed files.
 Present: `.venv` (pytest, ruff, black, alembic; alembic head `99aabbccdde0`), `gh` (logged in),
 `uv`, `docker`, `node`, `sqz`.
 Not yet installed in `.venv` (needed later, not in Phase 0): `dateparser~=1.4` (WI-3.2, ADR 0004),
-a local transcription library such as `faster-whisper` (WI-3.9, voice, unverified).
+nothing else planned: voice (WI-3.9) is deferred, so no transcription library is needed.
