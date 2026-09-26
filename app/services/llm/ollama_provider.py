@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from time import monotonic
+
 from app.models.generation import GenerationRequest, GenerationResult
 from app.services.llm.http_client import ResilientHttpClient
 
@@ -83,6 +85,13 @@ class OllamaProvider:
         if not isinstance(text, str) or not text.strip():
             raise RuntimeError("Ollama transcription returned empty text.")
         return text.strip()
+
+    async def ping(self) -> int:
+        """Cheap reachability check (no generation, no cost). Returns milliseconds; raises."""
+
+        started = monotonic()
+        await self._http.get_once(f"{self.base_url}/api/tags")
+        return round((monotonic() - started) * 1000)
 
     async def aclose(self) -> None:
         await self._http.aclose()

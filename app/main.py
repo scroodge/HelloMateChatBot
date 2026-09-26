@@ -52,6 +52,7 @@ from app.handlers.commands import (
 )
 from app.handlers.messages import private_text_message
 from app.handlers.mood import mood_command, mood_history_command
+from app.handlers.status import repair_command, status_command
 from app.handlers.tasks import (
     cancel_command,
     note_owner_activity,
@@ -64,6 +65,7 @@ from app.handlers.voice import private_voice_message
 from app.jobs.assistant_jobs import TelegramNotifier, register_assistant_jobs
 from app.jobs.greeting_jobs import register_greeting_jobs
 from app.services.assistant_actions import ActionExecutor
+from app.services.assistant_diagnostics import AssistantDiagnostics, ProviderInfo
 from app.services.assistant_heartbeat_service import AssistantHeartbeatService, RuleDecider
 from app.services.assistant_pause_service import AssistantPauseService
 from app.services.assistant_service import AssistantService
@@ -317,6 +319,29 @@ def build_application(config: Config, database: Database, processing_status_serv
     application.bot_data["assistant_task_capture"] = assistant_task_capture
     application.bot_data["assistant_heartbeat_service"] = assistant_heartbeat_service
     application.bot_data["assistant_pause_service"] = assistant_pause_service
+    application.bot_data["assistant_diagnostics"] = AssistantDiagnostics(
+        database=database,
+        providers=[
+            ProviderInfo("contacts", llm_provider, config.llm_provider, config.llm_model),
+            ProviderInfo(
+                "assistant",
+                assistant_llm_provider,
+                config.assistant_llm_provider,
+                config.assistant_llm_model,
+                separate=config.assistant_llm_explicit,
+            ),
+        ],
+        embedding_model=config.llm_embedding_model,
+        memory_service=memory_service,
+        tasks=assistant_task_service,
+        settings=assistant_settings,
+        settings_service=settings_service,
+        capture=assistant_task_capture,
+        expected_jobs=("assistant_heartbeat",),
+        job_queue=lambda: application.job_queue,
+        register_jobs=lambda: register_assistant_jobs(application),
+        clock=assistant_clock,
+    )
     application.bot_data["assistant_task_extractor"] = AssistantTaskExtractor(assistant_llm_service)
     application.bot_data["reply_service"] = reply_service
     application.bot_data["persona_service"] = persona_service
@@ -394,6 +419,8 @@ def build_application(config: Config, database: Database, processing_status_serv
     application.add_handler(CommandHandler("tasks", tasks_command, filters=private_chat))
     application.add_handler(CommandHandler("cancel", cancel_command, filters=private_chat))
     application.add_handler(CommandHandler("pause", pause_command, filters=private_chat))
+    application.add_handler(CommandHandler("status", status_command, filters=private_chat))
+    application.add_handler(CommandHandler("repair", repair_command, filters=private_chat))
     application.add_handler(CommandHandler("resume", resume_command, filters=private_chat))
     application.add_handler(CallbackQueryHandler(callback_router))
     if config.business_mode_enabled:

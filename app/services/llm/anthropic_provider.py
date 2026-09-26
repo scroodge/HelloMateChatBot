@@ -107,6 +107,14 @@ class AnthropicProvider:
     async def complete(self, messages: list[dict[str, str]]) -> str:
         return (await self.generate(GenerationRequest(messages, "reply", None, "v1", "v1"))).text
 
+    async def ping(self) -> int:
+        """Cheap reachability check (no generation, no cost). Returns milliseconds; raises."""
+
+        started = monotonic()
+        headers = {"x-api-key": self.api_key, "anthropic-version": ANTHROPIC_VERSION}
+        await self._http.get_once(f"{self.base_url}/v1/models", headers=headers)
+        return round((monotonic() - started) * 1000)
+
     async def aclose(self) -> None:
         await self._http.aclose()
 

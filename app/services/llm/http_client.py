@@ -50,9 +50,7 @@ class ResilientHttpClient:
                 except httpx.HTTPStatusError as exc:
                     error = self._from_status_error(exc)
                 except httpx.RequestError as exc:
-                    error = ProviderRequestError(
-                        f"Provider request failed: {exc}", retryable=True
-                    )
+                    error = ProviderRequestError(f"Provider request failed: {exc}", retryable=True)
                 else:
                     self._record_success()
                     return response
@@ -63,6 +61,13 @@ class ResilientHttpClient:
                 await asyncio.sleep(self._retry_delay(attempt))
 
         raise AssertionError("HTTP retry loop exited unexpectedly")
+
+    async def get_once(self, url: str, **kwargs: Any) -> httpx.Response:
+        """One GET for health checks: no retry, and it never trips the circuit breaker."""
+
+        response = await self._get_client().get(url, **kwargs)
+        response.raise_for_status()
+        return response
 
     async def aclose(self) -> None:
         if self._client is None:

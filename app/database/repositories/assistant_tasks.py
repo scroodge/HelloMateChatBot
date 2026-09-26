@@ -88,6 +88,9 @@ class AssistantTasksRepository:
     def defer_many(self, task_ids: list[int], until: datetime, now: datetime) -> int:
         raise NotImplementedError
 
+    def clear_expired_leases(self, owner_id: int, now: datetime) -> int:
+        raise NotImplementedError
+
 
 class AssistantTasksRepositoryImpl(AssistantTasksRepository):
     def __init__(self, db: Database) -> None:
@@ -221,4 +224,18 @@ class AssistantTasksRepositoryImpl(AssistantTasksRepository):
                 update(assistant_tasks)
                 .where(assistant_tasks.c.id.in_(task_ids), *self._selectable(now))
                 .values(next_check_at=utc_iso(until), updated_at=utc_iso(now))
+            ).rowcount
+
+    def clear_expired_leases(self, owner_id: int, now: datetime) -> int:
+        """Tidy up leases that ran out (selection already ignores them). Returns the count."""
+
+        with self._db.engine.begin() as conn:
+            return conn.execute(
+                update(assistant_tasks)
+                .where(
+                    assistant_tasks.c.owner_id == owner_id,
+                    assistant_tasks.c.lease_until.is_not(None),
+                    assistant_tasks.c.lease_until <= utc_iso(now),
+                )
+                .values(lease_until=None, lease_token=None)
             ).rowcount

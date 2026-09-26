@@ -134,6 +134,20 @@ class TaskCaptureStore:
     def clear_pending(self, owner_id: int) -> None:
         self._pending.pop(owner_id, None)
 
+    def purge_expired(self, owner_id: int) -> int:
+        """Drop expired drafts and an expired question for one owner. Returns how many."""
+
+        now = self.clock.now()
+        drafts = self._drafts.get(owner_id, {})
+        expired = [key for key, draft in drafts.items() if draft.expires_at <= now]
+        for key in expired:
+            del drafts[key]
+        pending = self._pending.get(owner_id)
+        if pending is not None and pending.expires_at <= now:
+            del self._pending[owner_id]
+            expired.append("pending")
+        return len(expired)
+
     def _live_drafts(self, owner_id: int) -> dict[str, TaskDraft]:
         now = self.clock.now()
         drafts = self._drafts.setdefault(owner_id, {})
