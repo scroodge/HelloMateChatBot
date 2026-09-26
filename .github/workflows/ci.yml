@@ -37,5 +37,11 @@ jobs:
             --output-json /tmp/hellomate-eval.json \
             --output-report /tmp/hellomate-eval.md
 
+      - name: Run assistant eval gate (offline, no network)
+        run: |
+          python scripts/run_assistant_eval.py \
+            --output-json /tmp/hellomate-assistant-eval.json \
+            --output-report /tmp/hellomate-assistant-eval.md
+
       - name: Run tests
         run: pytest

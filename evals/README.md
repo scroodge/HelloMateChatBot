@@ -32,3 +32,22 @@ The JSON artifact contains every reply, per-case score, hard safety failures, la
 
 For the verified Contabo procedure, live-result interpretation, and privacy
 rules, see [`docs/EVAL_LAB_AGENT_RUNBOOK.md`](../docs/EVAL_LAB_AGENT_RUNBOOK.md).
+
+## Assistant eval (task parsing, extraction, `/pause`)
+
+`evals/assistant/task_parsing.jsonl` holds synthetic cases for the personal assistant's pure
+logic: the ru/en time grammar (every phrase of `docs/assistant/DATE_CASES.md`, recurrence,
+DST, the silent-failure classes found in real use), trigger phrases and "what are my tasks?"
+questions, the extraction pre-filter, validation of model output (fake replies) and the
+`/pause` grammar. It needs no network and no model. The expectations are written by hand from
+the document and from real failures, never copied from the code's output. A memory-filter suite
+arrives with WI-1.3.
+
+```bash
+python scripts/run_assistant_eval.py --output-json /tmp/assistant-eval.json --output-report /tmp/assistant-eval.md
+```
+
+The command exits with 1 when overall accuracy is below `--min-accuracy` (default 100%) or when
+**any** case in a critical category fails (`silent-failure`: a confident wrong answer;
+`never-guess`: the bot must ask instead of guessing). Add a case for every new failure you
+find; a test keeps `DATE_CASES.md` and the dataset in sync.
