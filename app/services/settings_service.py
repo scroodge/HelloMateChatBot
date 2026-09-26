@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING
 from app.database.repositories.settings import SettingsRepository
 from app.i18n import supported_languages
 from app.models.settings import UserSettings
+from app.services.assistant_scope import is_assistant_key
 from app.services.greeting_schedule import GREETING_INTERVALS
 
 if TYPE_CHECKING:
@@ -208,7 +209,7 @@ class SettingsService:
     def list_all_user_settings(self) -> list[UserSettings]:
         """Return all stored user settings."""
 
-        return self.repository.list_user_settings()
+        return [s for s in self.repository.list_user_settings() if not is_assistant_key(s.user_id)]
 
     def is_greeting_enabled(self, user_id: int) -> bool:
         """Return whether greetings are enabled for a user."""
@@ -256,9 +257,7 @@ class SettingsService:
 
         if openness is not None and openness not in VALID_OPENNESS:
             raise ValueError(f"openness must be one of {VALID_OPENNESS}")
-        return self.save_user_settings(
-            replace(self._with_current(user_id), openness=openness)
-        )
+        return self.save_user_settings(replace(self._with_current(user_id), openness=openness))
 
     def set_style_learning(self, user_id: int, enabled: bool) -> UserSettings:
         """Enable or disable owner-style learning for a contact."""

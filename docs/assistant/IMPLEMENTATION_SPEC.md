@@ -130,9 +130,18 @@ Acceptance: existing assistant tests pass; snapshot tests for block ordering and
 ### WI-1.3 Assistant memory (facts)
 Per ADR 0005 (from WI-0.1b). Behavior:
 - Explicit "remember …" in assistant chat → `permanent`, source `user_confirmed`.
-- Auto-capture (setting, default **off** at first): write filter in three layers —
+- Auto-capture (setting `assistant_memory_capture_enabled`, default **on** by the owner's decision of
+  2026-09-27; the assistant decides what to remember): write filter in three layers —
   rules (skip greetings/one-word/question-only), local LLM evaluator
-  (`assistant_memory_filter`, JSON out), similarity dedup against existing memories.
+  (`assistant_memory_filter`, JSON out, strict parse, any doubt = skip), similarity dedup against
+  existing memories. Only the owner's own assistant-chat messages are candidates.
+- Safeguards, part of this work item because capture is on: a short "🧠 Запомнил: …" note with a
+  [Забыть] button after each stored memory (setting `assistant_memory_notify`, default on);
+  `/memory` (list) and `/memory forget <id>`; a `memory_filter` suite in the assistant eval set
+  (`app/evals/assistant_eval.py`, WI-1.6 runner) with store/skip cases in ru and en that must pass 100%
+  on the critical `never-store` category (secrets, one-off chatter, tasks, other people's private data)
+  before the filter is enabled.
+- Memory is shared by all assistant profiles of the owner (`profile_id` null).
 - **Append-only writes** (verified in Syne's source; see BORROWED_SOLUTIONS S3–S5): a
   write never overwrites. Similarity `>=0.85` within the same category → skip as duplicate;
   anything else → insert. In-place edits only via `/assistant memory edit` with confirmation.
@@ -374,6 +383,22 @@ Done / Tomorrow / Drop, exactly as ARCHITECTURE §5.2. Not sent to paused owners
 as one notification against the daily cap; `assistant_last_digest_date` prevents repeats.
 Acceptance: one digest per day across restarts; nothing sent when there is nothing overdue;
 "Tomorrow" moves `next_check_at` to the next day's default time and resets attempts.
+
+### WI-1.7 Structural isolation of assistant rows (from WI-0.1b)
+Today assistant history is separated only by the negative key `-(10_000_000_000_000 + profile_id)`
+in `conversation_messages`; no assistant row is embedded, extracted or summarized yet (BASELINE H3).
+- **Step 1, no schema change.** `app/services/assistant_scope.py` with `is_assistant_key(user_id)`;
+  filter to contacts (`user_id > 0`) in `recall_index_stats`, the examples statistics, the admin roster
+  and stats, the history export and every recall query. Guard tests insert an assistant-keyed message,
+  embedding and event and assert that no contact statistic, roster, export or recall query sees it.
+- **Step 2, together with WI-1.4** (when assistant messages are first embedded). Add
+  `scope` (`contact` | `assistant`, NOT NULL, default `contact`) to `conversation_messages` and
+  `conversation_message_embeddings`, backfilled from the sign of `user_id`, with an index
+  `(scope, user_id)`; repositories take the scope explicitly. In the same migration widen the `user_id`
+  columns that can hold assistant keys to `BigInteger` (SQLite batch operations; needed for a future
+  PostgreSQL move). Upgrade test per ARCHITECTURE section 9.
+Acceptance: step 1 guard tests pass; step 2 upgrade test keeps old rows and assigns the right scope;
+`recall_index_stats` counts contacts only.
 
 ### WI-1.6 Assistant eval sets
 Synthetic ru/en cases for task parsing (start from DATE_CASES.md: dates, relative times,

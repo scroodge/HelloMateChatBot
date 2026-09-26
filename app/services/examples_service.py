@@ -16,6 +16,7 @@ import re
 
 from app.database.repositories.examples import ContactExamplesRepository
 from app.models.examples import ContactExample
+from app.services.assistant_scope import ensure_contact_key
 
 logger = logging.getLogger(__name__)
 
@@ -43,6 +44,7 @@ class ContactExamplesService:
     def add_example(
         self, user_id: int, contact_message: str, reply_text: str, kind: str = "positive"
     ) -> ContactExample:
+        ensure_contact_key(user_id)
         if kind not in _VALID_KINDS:
             raise ValueError(f"kind must be one of {_VALID_KINDS!r}, got {kind!r}.")
         contact_message = contact_message.strip()[:MAX_FIELD_CHARS]
@@ -84,9 +86,7 @@ class ContactExamplesService:
                 " Примеры идеальных ответов (повторяй их стиль, тон и длину, "
                 "но не копируй дословно):"
             )
-            neg_header = (
-                " А так отвечать НЕ надо — избегай такого тона и формулировок:"
-            )
+            neg_header = " А так отвечать НЕ надо — избегай такого тона и формулировок:"
             contact_label, reply_label = "Контакт", "Ответ"
             bad_reply_label = "Плохой ответ"
         else:

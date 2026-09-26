@@ -483,12 +483,16 @@ class MemoryRepositoryImpl:
         with self._db.engine.connect() as connection:
             total = int(
                 connection.execute(
-                    select(func.count()).select_from(conversation_message_embeddings)
+                    select(func.count())
+                    .select_from(conversation_message_embeddings)
+                    .where(conversation_message_embeddings.c.user_id > 0)  # contacts only
                 ).scalar_one()
             )
             contacts = int(
                 connection.execute(
-                    select(func.count(func.distinct(conversation_message_embeddings.c.user_id)))
+                    select(
+                        func.count(func.distinct(conversation_message_embeddings.c.user_id))
+                    ).where(conversation_message_embeddings.c.user_id > 0)
                 ).scalar_one()
             )
         return total, contacts

@@ -166,3 +166,75 @@ Present: `.venv` (pytest, ruff, black, alembic; alembic head `99aabbccdde0`), `g
 `uv`, `docker`, `node`, `sqz`.
 Not yet installed in `.venv` (needed later, not in Phase 0): `dateparser~=1.4` (WI-3.2, ADR 0004),
 nothing else planned: voice (WI-3.9) is deferred, so no transcription library is needed.
+
+## H. Memory gap table (WI-0.1b, 2026-09-27)
+
+Read for this table: `memory_service`, `contact_facts_service`, `summary_service`,
+`recall_service`, `rag_service`, `embedding_service`, `reply_service`, `assistant_service`,
+`incoming.py`, `/remember`, mood, greeting rules, weather, and the schema. References are
+`file:line` at the time of writing. Decisions are recorded in
+[ADR 0005](../adr/0005-assistant-memory-storage.md).
+
+### H1. What exists and whether the assistant uses it
+
+| Component | Storage and key | Written by | Read by | Used in assistant chat? |
+|---|---|---|---|---|
+| Recent window | `conversation_messages`, `user_id` = contact id (assistant: negative profile key) | `memory_service.record_*` (`app/services/memory_service.py:23-65`) | `as_chat_messages` (`:221`) | **Yes**, the only memory the assistant has (`assistant_service.py:150-156`, window of 20) |
+| Conversation summary | `conversation_summaries` per `user_id` | `SummaryService.schedule_refresh`, called only from `handlers/incoming.py:166` | contact reply prompts | **No** (assistant threads are never summarized; older turns are lost after the window) |
+| Contact facts | `contact_facts` (+ `_history`, `_meta`) keyed `(user_id, key)`, fixed key set plus owner categories (`schema.py:186-225`) | LLM extraction every N messages (`contact_facts_service.py:500-570`, confidence 0.6, unconfirmed), owner edits in the Mini App | contact reply prompts | **No** (contact-only by design) |
+| Message recall | `conversation_message_embeddings` per `user_id`, user messages only, watermark in `recall_index_meta` (`schema.py:412-427`) | `RecallService.maybe_index`, scheduled only from `incoming.py:174` | `RecallService.retrieve` (`recall_service.py:107-166`) | **No** (assistant messages are never embedded) |
+| Notes | `documents` + `document_chunks` keyed by the caller's Telegram id (`schema.py:131-150`) | `/remember` (`handlers/commands.py:150-168`, `rag_service.remember`) | `rag_service.retrieve_context` from `reply_service.py:391` (contact pipeline, keyed by the *sender's* id) | **No.** They surface only when the owner writes outside assistant mode, because then the owner is treated as a contact with the same id |
+| Style profile, few-shot examples | per contact / per owner scope | style and example services | contact reply prompts | No |
+| Mood entries | `mood_entries` (`/mood`, `/moodhistory`) | `MoodService` | `reply_service.py:387` latest mood | No |
+| Weather | Open-Meteo, no storage | on demand | `reply_service.py:394` when the message asks about weather | No |
+| Greeting rules and schedules | `user_greeting_rules`, hourly job | owner commands | `jobs/greeting_jobs.py` | No (contacts only) |
+
+### H2. Borrowed ideas (BORROWED_SOLUTIONS S1-S12)
+
+| Idea | Status | Evidence | Work item |
+|---|---|---|---|
+| Write-time memory filter (rules + LLM evaluator) | **missing** for the assistant; **partial** for contacts (extraction runs on an interval over the last window, not per message) | `contact_facts_service.py:500-527` | WI-1.3 |
+| Similarity dedup and recall-time conflict resolution | **missing.** Contact facts overwrite by key with a history row; multi-values are merged case-insensitively, capped at 15 (`contact_facts_service.py:406-452`), no embeddings involved | same | WI-1.3 (own table, dedup at 0.85 within a category) |
+| Permanent vs transient facts, cap-based eviction | **missing** | no such field in `contact_facts` | WI-1.3 |
+| Source priority (`user_confirmed` > `observed` > `auto_captured`) | **partial:** `owner_confirmed` boolean and `confidence` exist on contact facts | `schema.py:186-201` | WI-1.3 |
+| History search and expand | **partial:** semantic recall of past *user* messages is injected automatically; there is no owner-facing search and no expand; the Mini App history tab pages through messages | `recall_service.py`, `admin_routes.py` `/users/{id}/messages` | WI-1.4 |
+| Re-embed command and job | **partial:** incremental indexing with a watermark; `/admin/users/{id}/memory/rebuild` rebuilds facts and summary only. **No re-embed after an embedding model change, and vectors carry no model id** | `admin_routes.py:999-1027`, `schema.py:412-427` | WI-2.2 (adds `embedding_model`) |
+| Diagnostics | **exists** since WI-2.1: `/status`, `/repair` | `assistant_diagnostics.py` | done |
+| Context compilation for the assistant | **partial:** contacts have a rich, versioned prompt path; `AssistantService.reply` builds persona + window inline | `reply_service.py:387-460`, `assistant_service.py:150-156` | WI-1.2 |
+| `/remember` notes in assistant chat | **missing** (see H1) | | WI-1.3 bridge |
+| Mood, greetings, weather for the assistant | **missing** | | WI-3.13 |
+
+### H3. Findings that change the plan
+
+1. **Silent stale vectors.** `cosine_similarity` returns -1.0 when dimensions differ
+   (`embedding_service.py:80-81`), so switching to an embedding model of another size makes recall
+   silently return nothing; a model of the *same* size gives meaningless scores with no error.
+   Nothing records which model produced a vector. WI-2.2 must add `embedding_model` and detect it.
+2. **No assistant row is embedded today.** `schedule_index`, `schedule_extraction` and
+   `schedule_refresh` are called only from the contact path, so `recall_index_stats` (which counts
+   distinct `user_id`, BASELINE A) cannot include an assistant key yet. That changes the moment
+   assistant history gets indexed (WI-1.4), so isolation must be structural before then (WI-1.7).
+3. **`/remember` is invisible to the assistant** and only works for the owner by accident of the
+   owner being a "contact" with the same id. The assistant needs its own note path (ADR 0005).
+4. **Retrieval cost.** Both `RAGService` and `RecallService` load every vector of a user and score
+   in pure Python (about 0.12 s per 1,000 vectors, blocking the loop). Fine for a few hundred
+   assistant memories in `asyncio.to_thread`; WI-2.6 makes it vectorized for larger sets.
+
+### H4. Structural isolation of assistant rows
+
+Today assistant history is separated only by a convention: a negative key
+`-(10_000_000_000_000 + profile_id)` in `conversation_messages` (`assistant_service.py:30,63-65`).
+Proposal (work item WI-1.7): step 1 (no schema change) filters every statistic, roster, export and
+recall query to positive ids and adds guard tests; step 2 (together with WI-1.4, when assistant
+messages are first embedded) adds a `scope` column (`contact` | `assistant`) with an index and
+widens `user_id` to `BigInteger` for a future PostgreSQL move. New assistant tables (`assistant_tasks`,
+`assistant_action_log`, `assistant_memories`) are separate by construction and keyed by `owner_id`.
+
+### Owner answers (memory, 2026-09-27)
+
+1. Memory is **shared** by all assistant profiles of the owner.
+2. Automatic capture is **on from the start**; the assistant decides by itself what to remember. Because
+   of that WI-1.3 also ships the safeguards (a visible "Запомнил" note with a forget button, `/memory`,
+   and a memory eval suite that must pass first).
+3. `/remember` and an explicit "запомни ..." in an active assistant chat write permanent memories
+   (the strongest source); everywhere else `/remember` is unchanged.

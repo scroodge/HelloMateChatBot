@@ -11,6 +11,7 @@ from app.models.memory import (
     ConversationSummary,
     OwnerStyleProfile,
 )
+from app.services.assistant_scope import ensure_contact_key
 
 
 class MemoryService:
@@ -82,6 +83,7 @@ class MemoryService:
     ) -> ConversationSummary:
         """Persist a conversation summary and how many oldest messages it covers."""
 
+        ensure_contact_key(user_id)
         item = ConversationSummary(
             user_id=user_id,
             summary=summary,
@@ -155,6 +157,7 @@ class MemoryService:
     ) -> ContactStyleProfile:
         """Persist a learned owner-style profile for a contact."""
 
+        ensure_contact_key(user_id)
         item = ContactStyleProfile(
             user_id=user_id,
             profile=profile,
@@ -191,12 +194,14 @@ class MemoryService:
     # ── Semantic recall (Phase 13) ────────────────────────────────────────────
 
     def add_message_embedding(self, message_id: int, user_id: int, embedding: bytes) -> None:
+        ensure_contact_key(user_id)  # assistant threads are not indexed until WI-1.4
         self.repository.add_message_embedding(message_id, user_id, embedding)
 
     def get_recall_watermark(self, user_id: int) -> int:
         return self.repository.get_recall_watermark(user_id)
 
     def set_recall_watermark(self, user_id: int, watermark_id: int) -> None:
+        ensure_contact_key(user_id)
         self.repository.set_recall_watermark(user_id, watermark_id)
 
     def list_unindexed_messages(

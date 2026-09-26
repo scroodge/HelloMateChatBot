@@ -16,6 +16,7 @@ from __future__ import annotations
 import asyncio
 import logging
 
+from app.services.assistant_scope import is_assistant_key
 from app.services.embedding_service import EmbeddingService, cosine_similarity
 from app.services.memory_service import MemoryService
 
@@ -63,7 +64,7 @@ class RecallService:
     async def maybe_index(self, user_id: int) -> None:
         """Index unindexed contact messages up to backfill_batch at a time."""
 
-        if not self.enabled or user_id in self._in_progress:
+        if not self.enabled or is_assistant_key(user_id) or user_id in self._in_progress:
             return
 
         self._in_progress.add(user_id)
@@ -117,7 +118,7 @@ class RecallService:
         LLM.  Only messages above min_score are included.
         """
 
-        if not self.enabled or not query:
+        if not self.enabled or not query or is_assistant_key(user_id):
             return ""
 
         try:

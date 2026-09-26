@@ -18,6 +18,7 @@ import re
 
 from app.database.repositories.facts import ContactFactsRepository
 from app.models.facts import ContactFact
+from app.services.assistant_scope import ensure_contact_key, is_assistant_key
 from app.services.llm import LLMService, complete_text
 from app.services.memory_service import MemoryService
 from app.services.settings_service import SettingsService
@@ -346,9 +347,9 @@ class ContactFactsService:
             provenance = {
                 "source_message_id": f.source_message_id,
                 "confidence": f.confidence,
-                "first_observed_at": f.first_observed_at.isoformat()
-                if f.first_observed_at
-                else None,
+                "first_observed_at": (
+                    f.first_observed_at.isoformat() if f.first_observed_at else None
+                ),
                 "last_observed_at": f.last_observed_at.isoformat() if f.last_observed_at else None,
                 "valid_from": f.valid_from.isoformat() if f.valid_from else None,
                 "valid_until": f.valid_until.isoformat() if f.valid_until else None,
@@ -379,12 +380,12 @@ class ContactFactsService:
                 "value": fact.value,
                 "source_message_id": fact.source_message_id,
                 "confidence": fact.confidence,
-                "first_observed_at": fact.first_observed_at.isoformat()
-                if fact.first_observed_at
-                else None,
-                "last_observed_at": fact.last_observed_at.isoformat()
-                if fact.last_observed_at
-                else None,
+                "first_observed_at": (
+                    fact.first_observed_at.isoformat() if fact.first_observed_at else None
+                ),
+                "last_observed_at": (
+                    fact.last_observed_at.isoformat() if fact.last_observed_at else None
+                ),
                 "valid_from": fact.valid_from.isoformat() if fact.valid_from else None,
                 "valid_until": fact.valid_until.isoformat() if fact.valid_until else None,
                 "owner_confirmed": fact.owner_confirmed,
@@ -419,6 +420,7 @@ class ContactFactsService:
         into the existing list (deduped, capped). For single keys the value
         overwrites.
         """
+        ensure_contact_key(user_id)
         allowed = self._allowed_keys()
         if key not in allowed:
             raise ValueError(f"Unknown fact key: {key!r}. Allowed: {sorted(allowed)}")
@@ -499,7 +501,7 @@ class ContactFactsService:
 
     async def maybe_extract(self, user_id: int) -> None:
         """Extract facts if enough new messages have arrived since last extraction."""
-        if not self.enabled or user_id in self._in_progress:
+        if not self.enabled or is_assistant_key(user_id) or user_id in self._in_progress:
             return
 
         total = self.memory_service.count_messages(user_id)

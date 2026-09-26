@@ -6,6 +6,7 @@ from datetime import datetime
 
 from app.database.repositories.profile import ProfileRepository
 from app.models.profile import UserProfile
+from app.services.assistant_scope import is_assistant_key
 
 
 class ProfileService:
@@ -52,7 +53,7 @@ class ProfileService:
     def list_profiles(self) -> list[UserProfile]:
         """Return all stored profiles (everyone the bot has interacted with)."""
 
-        return self.repository.list_profiles()
+        return [p for p in self.repository.list_profiles() if not is_assistant_key(p.user_id)]
 
     def set_display_name(self, user_id: int, display_name: str) -> UserProfile:
         """Update a user's display name."""

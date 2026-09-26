@@ -18,6 +18,7 @@ import re
 
 from app.database.repositories.assistant import AssistantProfilesRepository
 from app.models.assistant import AssistantProfile
+from app.services.assistant_scope import ASSISTANT_KEY_BASE, assistant_key
 from app.services.llm import LLMService, complete_text
 from app.services.memory_service import MemoryService
 from app.services.reply_service import _sanitize_reply
@@ -27,7 +28,7 @@ logger = logging.getLogger(__name__)
 
 # Negative + large so assistant memory keys never collide with real (positive)
 # Telegram user ids used for contacts.
-_MEMORY_BASE = 10_000_000_000_000
+_MEMORY_BASE = ASSISTANT_KEY_BASE
 
 # Validation bounds for profile name / persona.
 _NAME_RE = re.compile(r"^[a-zA-Zа-яёА-ЯЁ0-9 _-]{1,30}$")
@@ -62,7 +63,7 @@ class AssistantService:
 
     @staticmethod
     def memory_key(profile_id: int) -> int:
-        return -(_MEMORY_BASE + profile_id)
+        return assistant_key(profile_id)
 
     # ------------------------------------------------------------------
     # Profiles

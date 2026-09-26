@@ -40,18 +40,16 @@ class EventRepositoryImpl:
             )
 
     def count_by_type(self, event_type: str, *, since: datetime | None = None) -> int:
-        stmt = select(func.count()).where(events.c.event_type == event_type)
+        stmt = select(func.count()).where(events.c.event_type == event_type, events.c.user_id > 0)
         if since is not None:
             stmt = stmt.where(events.c.created_at >= since.isoformat())
         with self._db.engine.connect() as conn:
             return conn.execute(stmt).scalar_one()
 
-    def counts_per_user(
-        self, event_type: str, *, since: datetime | None = None
-    ) -> dict[int, int]:
+    def counts_per_user(self, event_type: str, *, since: datetime | None = None) -> dict[int, int]:
         stmt = (
             select(events.c.user_id, func.count().label("n"))
-            .where(events.c.event_type == event_type)
+            .where(events.c.event_type == event_type, events.c.user_id > 0)
             .group_by(events.c.user_id)
         )
         if since is not None:
@@ -61,8 +59,10 @@ class EventRepositoryImpl:
         return {row.user_id: row.n for row in rows}
 
     def type_counts(self, *, since: datetime | None = None) -> dict[str, int]:
-        stmt = select(events.c.event_type, func.count().label("n")).group_by(
-            events.c.event_type
+        stmt = (
+            select(events.c.event_type, func.count().label("n"))
+            .where(events.c.user_id > 0)
+            .group_by(events.c.event_type)
         )
         if since is not None:
             stmt = stmt.where(events.c.created_at >= since.isoformat())

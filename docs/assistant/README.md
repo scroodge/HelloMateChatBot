@@ -17,8 +17,8 @@ verified against code. This index replaced `docs/PERSONAL_ASSISTANT_PLAN.md`.
 | [BACKLOG.md](BACKLOG.md) | Status of every work item; mandatory working rules |
 | [BORROWED_SOLUTIONS.md](BORROWED_SOLUTIONS.md) | What was taken from Syne (Apache-2.0) and Mitra (ideas only) |
 
-`BASELINE.md` (WI-0.1a, extended by WI-0.1b) and ADR 0005 (assistant memory storage) will be
-added by Phase 0.
+[BASELINE.md](BASELINE.md) (facts, baseline runs, memory gap table) and
+[ADR 0005](../adr/0005-assistant-memory-storage.md) (assistant memory storage, proposed) are written.
 
 ## Owner decisions (2026-09-26)
 

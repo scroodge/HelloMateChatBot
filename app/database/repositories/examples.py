@@ -126,11 +126,17 @@ class ContactExamplesRepositoryImpl(ContactExamplesRepository):
         """Return (total examples, number of distinct contacts with examples)."""
         with self._db.engine.connect() as conn:
             total = int(
-                conn.execute(select(func.count()).select_from(contact_examples)).scalar_one()
+                conn.execute(
+                    select(func.count())
+                    .select_from(contact_examples)
+                    .where(contact_examples.c.user_id > 0)  # contacts only
+                ).scalar_one()
             )
             contacts = int(
                 conn.execute(
-                    select(func.count(func.distinct(contact_examples.c.user_id)))
+                    select(func.count(func.distinct(contact_examples.c.user_id))).where(
+                        contact_examples.c.user_id > 0
+                    )
                 ).scalar_one()
             )
         return total, contacts

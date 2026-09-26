@@ -10,15 +10,16 @@ import asyncio
 import json
 import logging
 from datetime import datetime
-from typing import Any
+from typing import Annotated, Any
 
 import httpx
-from fastapi import APIRouter, Depends, Header, HTTPException, Query
-from pydantic import BaseModel
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request
+from pydantic import BaseModel, Field
 
 from app.api.auth import validate_init_data
 from app.database.repositories.events import EventRepository
 from app.database.repositories.feedback import FeedbackRepositoryImpl
+from app.services.assistant_scope import is_assistant_key
 from app.services.background_worker import BackgroundWorker
 from app.services.candidate_evaluation_service import CandidateEvaluationService
 from app.services.contact_facts_service import ContactFactsService
@@ -83,8 +84,19 @@ class PersonaWriteRequest(BaseModel):
     clear_structured: bool = False
 
 
+# A contact id is a real, positive Telegram id: assistant conversation keys are negative and
+# must never be addressable through the contact endpoints (WI-1.7).
+ContactId = Annotated[int, Field(gt=0)]
+
+
+def _reject_assistant_path_ids(request: Request) -> None:
+    user_id = request.path_params.get("user_id")
+    if user_id is not None and is_assistant_key(int(user_id)):
+        raise HTTPException(status_code=404, detail="Contact not found")
+
+
 class PersonaTestRequest(BaseModel):
-    user_id: int
+    user_id: ContactId
     message: str
     system_prompt_override: str | None = None
 
@@ -138,10 +150,11 @@ class OwnerReplyPairRejectRequest(BaseModel):
 
 
 class LearningProposalWriteRequest(BaseModel):
-    user_id: int
+    user_id: ContactId
     kind: str
     payload: dict[str, str]
     evidence: dict[str, str]
+
 
 class CandidateWriteRequest(BaseModel):
     name: str
@@ -156,7 +169,7 @@ class RiskCanaryContactRequest(BaseModel):
 
 
 class ShadowReviewRequest(BaseModel):
-    user_id: int
+    user_id: ContactId
     candidate_id: str
     message_text: str
 
@@ -212,7 +225,9 @@ def create_admin_router(
 ) -> APIRouter:
     """Build admin API routes with injected services."""
 
-    router = APIRouter(prefix="/admin", tags=["admin"])
+    router = APIRouter(
+        prefix="/admin", tags=["admin"], dependencies=[Depends(_reject_assistant_path_ids)]
+    )
     memory_rebuild_tasks: dict[int, asyncio.Task[None]] = {}
     memory_rebuild_status: dict[int, dict[str, Any]] = {}
 
