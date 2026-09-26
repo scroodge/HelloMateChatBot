@@ -157,9 +157,7 @@ async def test_provider_retries_temporary_network_failure(monkeypatch: pytest.Mo
 async def test_provider_does_not_retry_permanent_http_error(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    provider = OpenAIProvider(
-        "https://api.openai.com", "gpt-4o-mini", "secret", 128, max_retries=2
-    )
+    provider = OpenAIProvider("https://api.openai.com", "gpt-4o-mini", "secret", 128, max_retries=2)
     calls = 0
 
     class MockClient:
@@ -214,3 +212,186 @@ async def test_openai_provider_openrouter_base_url(
     assert payload["model"] == "openai/gpt-5-mini"
     assert payload["max_tokens"] == 128
     assert "max_completion_tokens" not in payload
+
+
+# -- Anthropic provider and stop sequences (WI-1.1) ------------------------------------------
+
+
+def _fake_http(monkeypatch: pytest.MonkeyPatch, body: dict, status: int = 200) -> dict:
+    seen: dict = {}
+
+    class MockClient:
+        async def post(self, url: str, json: dict, headers: dict) -> httpx.Response:
+            seen.update(url=url, json=json, headers=headers)
+            return httpx.Response(status, request=httpx.Request("POST", url), json=body)
+
+    monkeypatch.setattr(httpx, "AsyncClient", lambda **kwargs: MockClient())
+    return seen
+
+
+@pytest.mark.asyncio
+async def test_anthropic_request_shape(monkeypatch: pytest.MonkeyPatch) -> None:
+    from app.services.llm.anthropic_provider import AnthropicProvider
+
+    seen = _fake_http(monkeypatch, {"content": [{"type": "text", "text": "Привет"}], "usage": {}})
+    provider = AnthropicProvider("https://api.anthropic.com/", "claude-x", "sk-test", 700)
+    messages = [
+        {"role": "system", "content": "Ты учитель."},
+        {"role": "system", "content": "Отвечай кратко."},
+        {"role": "user", "content": "Hi"},
+        {"role": "assistant", "content": "Hello"},
+        {"role": "user", "content": "Bye"},
+    ]
+    assert await provider.complete(messages) == "Привет"
+    assert seen["url"] == "https://api.anthropic.com/v1/messages"
+    assert seen["headers"] == {
+        "x-api-key": "sk-test",
+        "anthropic-version": "2023-06-01",
+        "content-type": "application/json",
+    }
+    payload = seen["json"]
+    assert payload["model"] == "claude-x" and payload["max_tokens"] == 700
+    assert payload["system"] == "Ты учитель.\n\nОтвечай кратко."  # system prompts are separate
+    assert [m["role"] for m in payload["messages"]] == ["user", "assistant", "user"]
+    assert (
+        "temperature" not in payload and "stop" not in payload and "stop_sequences" not in payload
+    )
+
+
+@pytest.mark.asyncio
+async def test_anthropic_without_a_system_prompt_omits_the_field(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from app.services.llm.anthropic_provider import AnthropicProvider
+
+    seen = _fake_http(monkeypatch, {"content": [{"type": "text", "text": "ok"}]})
+    await AnthropicProvider("https://api.anthropic.com", "m", "k", 10).complete(
+        [{"role": "user", "content": "hi"}]
+    )
+    assert "system" not in seen["json"]
+
+
+@pytest.mark.asyncio
+async def test_anthropic_parses_blocks_usage_and_metadata(monkeypatch: pytest.MonkeyPatch) -> None:
+    from app.models.generation import GenerationRequest
+    from app.services.llm.anthropic_provider import AnthropicProvider
+
+    body = {
+        "id": "msg_1",
+        "model": "claude-x-2026",
+        "content": [
+            {"type": "thinking", "thinking": "скрыто"},
+            {"type": "text", "text": "Часть 1. "},
+            {"type": "text", "text": "Часть 2."},
+        ],
+        "stop_reason": "end_turn",
+        "usage": {"input_tokens": 12, "output_tokens": 5, "cache_read_input_tokens": 3},
+    }
+    _fake_http(monkeypatch, body)
+    provider = AnthropicProvider("https://api.anthropic.com", "claude-x", "k", 100)
+    result = await provider.generate(
+        GenerationRequest([{"role": "user", "content": "hi"}], "assistant", 1, "v1", "v1")
+    )
+    assert result.text == "Часть 1. Часть 2."  # only text blocks
+    assert (result.provider, result.model, result.response_id) == (
+        "anthropic",
+        "claude-x-2026",
+        "msg_1",
+    )
+    assert (result.input_tokens, result.output_tokens, result.cached_tokens) == (12, 5, 3)
+    assert result.finish_reason == "end_turn"
+
+
+@pytest.mark.asyncio
+async def test_anthropic_rejects_bad_requests_and_empty_replies(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from app.services.llm.anthropic_provider import AnthropicProvider
+
+    seen = _fake_http(monkeypatch, {"content": []})
+    provider = AnthropicProvider("https://api.anthropic.com", "m", "k", 10)
+    with pytest.raises(RuntimeError, match="empty"):
+        await provider.complete([{"role": "user", "content": "hi"}])
+    with pytest.raises(RuntimeError, match="at least one user"):
+        await provider.complete([{"role": "system", "content": "only system"}])
+    seen.clear()
+    with pytest.raises(RuntimeError, match="API_KEY"):
+        await AnthropicProvider("https://api.anthropic.com", "m", "", 10).complete(
+            [{"role": "user", "content": "hi"}]
+        )
+    assert seen == {}  # no request was sent without a key
+
+
+@pytest.mark.asyncio
+async def test_anthropic_auth_error_is_not_retried(monkeypatch: pytest.MonkeyPatch) -> None:
+    from app.services.llm.anthropic_provider import AnthropicProvider
+
+    calls = 0
+
+    class MockClient:
+        async def post(self, url: str, json: dict, headers: dict) -> httpx.Response:
+            nonlocal calls
+            calls += 1
+            return httpx.Response(401, request=httpx.Request("POST", url))
+
+    monkeypatch.setattr(httpx, "AsyncClient", lambda **kwargs: MockClient())
+    provider = AnthropicProvider("https://api.anthropic.com", "m", "k", 10, max_retries=2)
+    with pytest.raises(ProviderRequestError) as exc_info:
+        await provider.complete([{"role": "user", "content": "hi"}])
+    assert calls == 1 and exc_info.value.retryable is False
+
+
+def test_anthropic_hides_its_key_and_has_no_transcription() -> None:
+    from app.services.llm.anthropic_provider import AnthropicProvider
+
+    provider = AnthropicProvider("https://api.anthropic.com", "claude-x", "sk-very-secret", 10)
+    assert "sk-very-secret" not in repr(provider) and "sk-very-secret" not in str(
+        vars(provider)["base_url"]
+    )
+    assert not hasattr(provider, "transcribe")  # voice has no Anthropic path
+
+
+@pytest.mark.asyncio
+async def test_ollama_stop_sequences_default_for_contacts_and_none_for_the_assistant(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    seen: dict = {}
+
+    class MockClient:
+        async def post(self, url: str, json: dict) -> httpx.Response:
+            seen["options"] = json["options"]
+            body = {"message": {"content": "ok"}}
+            return httpx.Response(200, request=httpx.Request("POST", url), json=body)
+
+    monkeypatch.setattr(httpx, "AsyncClient", lambda **kwargs: MockClient())
+    await OllamaProvider("http://o", "m", 10).complete([{"role": "user", "content": "hi"}])
+    assert seen["options"]["stop"] == OllamaProvider._STOP
+    await OllamaProvider("http://o", "m", 10, stop_sequences=()).complete(
+        [{"role": "user", "content": "hi"}]
+    )
+    assert "stop" not in seen["options"]
+    await OllamaProvider("http://o", "m", 10, stop_sequences=("STOP",)).complete(
+        [{"role": "user", "content": "hi"}]
+    )
+    assert seen["options"]["stop"] == ["STOP"]
+
+
+@pytest.mark.asyncio
+async def test_openai_stop_sequences_default_for_contacts_and_none_for_the_assistant(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    seen: dict = {}
+
+    class MockClient:
+        async def post(self, url: str, json: dict, headers: dict) -> httpx.Response:
+            seen["json"] = json
+            body = {"choices": [{"message": {"content": "ok"}}]}
+            return httpx.Response(200, request=httpx.Request("POST", url), json=body)
+
+    monkeypatch.setattr(httpx, "AsyncClient", lambda **kwargs: MockClient())
+    contacts = OpenAIProvider("https://api.openai.com", "gpt-4o-mini", "k", 10)
+    await contacts.complete([{"role": "user", "content": "hi"}])
+    assert seen["json"]["stop"] == OpenAIProvider._STOP
+    assistant = OpenAIProvider("https://api.openai.com", "gpt-4o-mini", "k", 10, stop_sequences=())
+    await assistant.complete([{"role": "user", "content": "hi"}])
+    assert "stop" not in seen["json"]

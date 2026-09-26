@@ -2,12 +2,22 @@
 
 from __future__ import annotations
 
+import logging
 import os
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from dotenv import load_dotenv
+
+logger = logging.getLogger(__name__)
+
+GLOBAL_LLM_PROVIDERS = {"ollama", "openai"}
+ASSISTANT_LLM_PROVIDERS = {"ollama", "openai", "anthropic"}
+DEFAULT_LLM_BASE_URLS = {
+    "openai": "https://api.openai.com",
+    "anthropic": "https://api.anthropic.com",
+}
 
 
 class ConfigError(RuntimeError):
@@ -28,6 +38,85 @@ def _parse_bool(raw_value: str, default: bool = False) -> bool:
     if not raw_value:
         return default
     return raw_value.strip().lower() in {"1", "true", "yes", "on"}
+
+
+def _resolve_connection(
+    prefix: str, provider: str, base_url: str, model: str, api_key: str
+) -> tuple[str, str, str, str]:
+    """Validate one explicit assistant connection group and fill provider-specific defaults."""
+
+    if provider not in ASSISTANT_LLM_PROVIDERS:
+        raise ConfigError(f"{prefix}_PROVIDER must be ollama, openai or anthropic.")
+    if not model:
+        raise ConfigError(f"{prefix}_MODEL is required when {prefix}_* is configured.")
+    base_url = base_url or DEFAULT_LLM_BASE_URLS.get(provider, "")
+    if not base_url:
+        raise ConfigError(f"{prefix}_BASE_URL is required for the ollama provider.")
+    if provider in {"openai", "anthropic"} and not api_key:
+        raise ConfigError(f"{prefix}_API_KEY is required for the {provider} provider.")
+    return provider, base_url, model, api_key
+
+
+def resolve_assistant_llm(
+    env: os._Environ[str] | dict[str, str],
+    global_group: tuple[str, str, str, str],
+    global_max_tokens: int,
+) -> dict[str, object]:
+    """Resolve the assistant's LLM settings (docs/adr/0003).
+
+    Inheritance is group-wise: if none of provider, base URL, model and key is set, the
+    assistant uses the global group unchanged; if any is set, the group is explicit and must be
+    complete, so an ``anthropic`` provider can never inherit an Ollama URL or model. The global
+    fallback is never inherited (it may be a cloud provider chosen for contacts); the assistant
+    has a fallback only through ``ASSISTANT_LLM_FALLBACK_*``.
+    """
+
+    def read(name: str) -> str:
+        return env.get(name, "").strip()
+
+    provider = read("ASSISTANT_LLM_PROVIDER").lower()
+    base_url, model, api_key = (
+        read("ASSISTANT_LLM_BASE_URL"),
+        read("ASSISTANT_LLM_MODEL"),
+        read("ASSISTANT_LLM_API_KEY"),
+    )
+    explicit = any((provider, base_url, model, api_key))
+    if explicit:
+        if not provider:
+            raise ConfigError(
+                "ASSISTANT_LLM_PROVIDER is required when any ASSISTANT_LLM_* setting is set."
+            )
+        group = _resolve_connection("ASSISTANT_LLM", provider, base_url, model, api_key)
+    else:
+        group = global_group
+
+    raw_tokens = read("ASSISTANT_LLM_MAX_TOKENS")
+    max_tokens = int(raw_tokens) if raw_tokens else global_max_tokens
+    if max_tokens < 1:
+        raise ConfigError("ASSISTANT_LLM_MAX_TOKENS must be at least 1.")
+
+    fallback = ("", "", "", "")
+    fallback_provider = read("ASSISTANT_LLM_FALLBACK_PROVIDER").lower()
+    if fallback_provider:
+        fallback = _resolve_connection(
+            "ASSISTANT_LLM_FALLBACK",
+            fallback_provider,
+            read("ASSISTANT_LLM_FALLBACK_BASE_URL"),
+            read("ASSISTANT_LLM_FALLBACK_MODEL"),
+            read("ASSISTANT_LLM_FALLBACK_API_KEY"),
+        )
+    return {
+        "assistant_llm_provider": group[0],
+        "assistant_llm_base_url": group[1],
+        "assistant_llm_model": group[2],
+        "assistant_llm_api_key": group[3],
+        "assistant_llm_explicit": explicit,
+        "assistant_llm_max_tokens": max_tokens,
+        "assistant_llm_fallback_provider": fallback[0],
+        "assistant_llm_fallback_base_url": fallback[1],
+        "assistant_llm_fallback_model": fallback[2],
+        "assistant_llm_fallback_api_key": fallback[3],
+    }
 
 
 @dataclass(frozen=True, slots=True)
@@ -51,7 +140,7 @@ class Config:
     llm_base_url: str
     llm_model: str
     llm_embedding_model: str
-    llm_api_key: str
+    llm_api_key: str = field(repr=False)
     llm_max_tokens: int
     llm_temperature: float
     llm_timeout_seconds: float
@@ -60,7 +149,7 @@ class Config:
     llm_fallback_provider: str
     llm_fallback_base_url: str
     llm_fallback_model: str
-    llm_fallback_api_key: str
+    llm_fallback_api_key: str = field(repr=False)
     reply_decision_shadow_enabled: bool
     risk_routing_canary_enabled: bool
     ai_replies_enabled: bool
@@ -88,6 +177,18 @@ class Config:
     recall_min_chars: int
     recall_min_score: float
     recall_backfill_batch: int
+    # The assistant's own LLM group (ADR 0003). These hold the *resolved* values: when none of
+    # ASSISTANT_LLM_PROVIDER/BASE_URL/MODEL/API_KEY is set they equal the global group.
+    assistant_llm_provider: str = ""
+    assistant_llm_base_url: str = ""
+    assistant_llm_model: str = ""
+    assistant_llm_api_key: str = field(default="", repr=False)
+    assistant_llm_explicit: bool = False
+    assistant_llm_max_tokens: int = 512
+    assistant_llm_fallback_provider: str = ""
+    assistant_llm_fallback_base_url: str = ""
+    assistant_llm_fallback_model: str = ""
+    assistant_llm_fallback_api_key: str = field(default="", repr=False)
 
     @classmethod
     def from_env(cls) -> Config:
@@ -132,6 +233,13 @@ class Config:
             raise ConfigError("CONTEXT_TOKEN_BUDGET must be at least 256.")
 
         llm_provider = os.getenv("LLM_PROVIDER", "ollama").strip().lower() or "ollama"
+        if llm_provider not in GLOBAL_LLM_PROVIDERS:
+            # Not an error yet: any other value has always meant "ollama", and a production
+            # start must not break. Say so loudly instead.
+            logger.warning(
+                "LLM_PROVIDER=%r is not one of ollama, openai; it is treated as ollama.",
+                llm_provider,
+            )
         llm_base_url = os.getenv("LLM_BASE_URL", "http://localhost:11434").strip()
         llm_model = os.getenv("LLM_MODEL", "llama3.2").strip()
         llm_embedding_model = os.getenv("LLM_EMBEDDING_MODEL", "bge-m3:latest").strip()
@@ -157,12 +265,15 @@ class Config:
         llm_fallback_api_key = os.getenv("LLM_FALLBACK_API_KEY", "").strip()
         if llm_fallback_provider and not llm_fallback_model:
             raise ConfigError("LLM_FALLBACK_MODEL is required when a fallback is enabled.")
+        assistant_llm = resolve_assistant_llm(
+            os.environ,
+            (llm_provider, llm_base_url, llm_model, llm_api_key),
+            llm_max_tokens,
+        )
         reply_decision_shadow_enabled = _parse_bool(
             os.getenv("REPLY_DECISION_SHADOW_ENABLED", "true"), default=True
         )
-        risk_routing_canary_enabled = _parse_bool(
-            os.getenv("RISK_ROUTING_CANARY_ENABLED", "false")
-        )
+        risk_routing_canary_enabled = _parse_bool(os.getenv("RISK_ROUTING_CANARY_ENABLED", "false"))
         ai_replies_enabled = _parse_bool(os.getenv("AI_REPLIES_ENABLED", "false"))
 
         mini_app_url = os.getenv("MINI_APP_URL", "").strip()
@@ -271,4 +382,5 @@ class Config:
             recall_min_chars=recall_min_chars,
             recall_min_score=recall_min_score,
             recall_backfill_batch=recall_backfill_batch,
+            **assistant_llm,
         )

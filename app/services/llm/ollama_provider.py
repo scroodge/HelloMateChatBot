@@ -24,7 +24,10 @@ class OllamaProvider:
         timeout_seconds: float = 60.0,
         max_concurrency: int = 4,
         max_retries: int = 1,
+        stop_sequences: tuple[str, ...] | None = None,
     ) -> None:
+        # ``None`` keeps the contact defaults; the assistant passes ``()`` for no stops.
+        self._stop = list(self._STOP if stop_sequences is None else stop_sequences)
         self.base_url = base_url.rstrip("/")
         self.model = model
         self.max_tokens = max_tokens
@@ -46,9 +49,10 @@ class OllamaProvider:
             "options": {
                 "num_predict": self.max_tokens,
                 "temperature": self.temperature,
-                "stop": self._STOP,
             },
         }
+        if self._stop:
+            payload["options"]["stop"] = self._stop
         response = await self._http.post(f"{self.base_url}/api/chat", json=payload)
         data = response.json()
         message = data.get("message", {})
@@ -73,9 +77,7 @@ class OllamaProvider:
     async def transcribe(self, audio_bytes: bytes, model: str = "whisper") -> str:
         files = {"file": ("voice.ogg", audio_bytes, "audio/ogg")}
         data = {"model": model}
-        response = await self._http.post(
-            f"{self.base_url}/api/transcribe", data=data, files=files
-        )
+        response = await self._http.post(f"{self.base_url}/api/transcribe", data=data, files=files)
         payload = response.json()
         text = payload.get("text")
         if not isinstance(text, str) or not text.strip():

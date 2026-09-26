@@ -116,6 +116,19 @@ def configure_logging(log_level: str) -> None:
     logging.getLogger("httpx").setLevel(logging.WARNING)
 
 
+async def _close_llm_providers(application) -> None:
+    """Close every provider's HTTP client on shutdown (the bot did not do this before)."""
+
+    for provider in application.bot_data.get("llm_providers_to_close", []):
+        close = getattr(provider, "aclose", None)
+        if close is None:
+            continue
+        try:
+            await close()
+        except Exception:
+            logging.getLogger(__name__).exception("Could not close an LLM provider cleanly")
+
+
 def build_application(config: Config, database: Database, processing_status_service=None):
     """Build and configure the Telegram application."""
 
@@ -134,6 +147,13 @@ def build_application(config: Config, database: Database, processing_status_serv
     llm_provider = build_llm_provider(config)
     fallback_llm_provider = build_fallback_llm_provider(config)
     llm_service = LLMService(llm_provider, database.feedback, fallback_llm_provider)
+    # The assistant has its own provider group (ADR 0003): it may run on a different model, or
+    # even a different provider, without touching what contacts use.
+    assistant_llm_provider = build_llm_provider(config, "assistant")
+    assistant_fallback_provider = build_fallback_llm_provider(config, "assistant")
+    assistant_llm_service = LLMService(
+        assistant_llm_provider, database.feedback, assistant_fallback_provider
+    )
     embedding_service = EmbeddingService(
         base_url=config.llm_base_url,
         model=config.llm_embedding_model,
@@ -193,7 +213,7 @@ def build_application(config: Config, database: Database, processing_status_serv
     assistant_service = AssistantService(
         repository=database.assistant_profiles,
         memory_service=memory_service,
-        llm_service=llm_service,
+        llm_service=assistant_llm_service,
         settings_service=settings_service,
         enabled=config.ai_replies_enabled,
     )
@@ -244,7 +264,9 @@ def build_application(config: Config, database: Database, processing_status_serv
         enabled=config.ai_replies_enabled,
     )
 
-    application = ApplicationBuilder().token(config.bot_token).build()
+    application = (
+        ApplicationBuilder().token(config.bot_token).post_shutdown(_close_llm_providers).build()
+    )
     assistant_notifier = TelegramNotifier(application)
     assistant_pause_service = AssistantPauseService(
         settings=assistant_settings,
@@ -299,6 +321,16 @@ def build_application(config: Config, database: Database, processing_status_serv
     application.bot_data["event_service"] = event_service
     application.bot_data["rag_service"] = rag_service
     application.bot_data["llm_provider"] = llm_provider
+    application.bot_data["llm_providers_to_close"] = [
+        provider
+        for provider in (
+            llm_provider,
+            fallback_llm_provider,
+            assistant_llm_provider,
+            assistant_fallback_provider,
+        )
+        if provider is not None
+    ]
     application.bot_data["greeting_text"] = config.greeting_text
     application.bot_data["timezone"] = config.timezone
     application.bot_data["admin_user_ids"] = config.admin_user_ids

@@ -33,7 +33,10 @@ class OpenAIProvider:
         timeout_seconds: float = 60.0,
         max_concurrency: int = 4,
         max_retries: int = 1,
+        stop_sequences: tuple[str, ...] | None = None,
     ) -> None:
+        # ``None`` keeps the contact defaults; the assistant passes ``()`` for no stops.
+        self._stop = list(self._STOP if stop_sequences is None else stop_sequences)
         self.base_url = base_url.rstrip("/")
         self.model = model
         self.api_key = api_key
@@ -64,8 +67,8 @@ class OpenAIProvider:
             payload["temperature"] = self.temperature
         elif self.reasoning_effort is not None:
             payload["reasoning_effort"] = self.reasoning_effort
-        if not self._uses_completion_tokens:
-            payload["stop"] = self._STOP
+        if self._stop and not self._uses_completion_tokens:
+            payload["stop"] = self._stop
         headers = {"Authorization": f"Bearer {self.api_key}"}
         response = await self._http.post(
             f"{self.base_url}/v1/chat/completions", json=payload, headers=headers
