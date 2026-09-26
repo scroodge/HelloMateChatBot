@@ -11,6 +11,7 @@ to load every service. Shared constraints are in [AGENTS.md](../../AGENTS.md).
 | Owner learning | `app/services/{owner_reply_pairing,learning_proposals,style,examples}_service.py` | `test_owner_reply_pairing.py`, `test_learning_proposals.py`, `test_style_service.py`, `test_examples_service.py` |
 | Facts and memory | `app/services/{contact_facts,summary,recall,rag}_service.py` | `test_contact_facts_service.py`, `test_summary_service.py`, `test_recall_service.py`, `test_rag_service.py` |
 | Owner assistant isolation | `app/handlers/assistant.py`, `app/services/assistant_service.py` | `test_assistant_service.py`, `test_direct_reply_mode.py` |
+| Assistant tasks, heartbeat, memory (planned) | Design: `docs/assistant/{ARCHITECTURE,IMPLEMENTATION_SPEC}.md`; planned modules `app/services/assistant_*`, `app/jobs/assistant_jobs.py`, `app/handlers/tasks.py` | Not yet present; see the spec's testing strategy |
 | API and Mini App | `app/api/{main,admin_routes,routes,auth}.py`, `app/web/index.html` | `test_api_auth.py`, `test_admin_roster.py`, feature service tests |
 | Storage | `app/database/{schema,db}.py`, `app/database/repositories/`, `alembic/versions/` | `test_migrations.py`, `test_repositories.py`, feature tests that exercise upgrades |
 | Providers and jobs | `app/services/llm/`, `app/services/background_worker.py`, `app/api/main.py` | `test_llm_providers.py`, `test_background_worker.py` |

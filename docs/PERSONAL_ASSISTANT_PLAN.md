@@ -4,6 +4,29 @@ Status: proposal, 2026-09-26. Not implemented. Sources: README/structure review 
 `riyogarta/syne` and `bipulluitel/mitra-ai-assistant` (ideas only; no code is copied
 — Mitra has no license, Syne's is "Other"). Their source code was not audited.
 
+Tracking: [assistant/BACKLOG.md](assistant/BACKLOG.md). Borrowed designs with evidence and
+licensing: [assistant/BORROWED_SOLUTIONS.md](assistant/BORROWED_SOLUTIONS.md). Correction to
+the header note: Syne is Apache-2.0 (code reuse allowed with attribution); Mitra has no
+license (ideas only). Syne's write-time "update on 0.70–0.84 similarity" from its README
+is not what its code does; the spec follows the code.
+
+Documents: ADRs [0001](adr/0001-two-pillar-product.md),
+[0002](adr/0002-heartbeat-as-accountability-loop.md),
+[0003](adr/0003-per-pillar-llm-providers.md); design
+[assistant/ARCHITECTURE.md](assistant/ARCHITECTURE.md); work items
+[assistant/IMPLEMENTATION_SPEC.md](assistant/IMPLEMENTATION_SPEC.md). This file is the
+overview; the spec is authoritative for scope and acceptance criteria.
+
+## Path to autonomy
+
+Autonomous thinking is a later extension of the same pipeline, not a rewrite. Seams built
+in the first release: (1) tick pipeline `collect → decide → execute → log`; (2) a
+`Decider` interface, rules first, LLM proposer later; (3) typed Actions through a single
+executor; (4) autonomy level setting 0/1/2, default 0; (5) a decision log with rationale
+that later serves as offline evaluation data; (6) typed context compilation; (7) contact
+data only as derived signals. Path: rules → LLM proposes, owner confirms → low-risk
+actions on its own → multi-step reasoning with tools behind the Consent Gate.
+
 ## Product decision
 
 HelloMate keeps its first pillar (private drafts for the owner's contact chats) and

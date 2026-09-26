@@ -12,6 +12,15 @@ This applies to Business chats and ordinary direct contact chats. The owner-only
 `/assistant` flow may reply directly and has separate profile-scoped memory.
 Do not restore automatic contact sending from old README examples or phase plans.
 
+HelloMate is being developed as two pillars: the contact companion and an owner-only
+personal assistant (tasks, follow-up heartbeat, memory, later tools). Read
+`docs/adr/0001-0003`, `docs/assistant/ARCHITECTURE.md` and
+`docs/assistant/IMPLEMENTATION_SPEC.md` before assistant work. These are design
+documents; verify actual behavior in code before treating a capability as shipped.
+Assistant rules: proactive messages go to the owner only; assistant code must not read
+contact message text (only explicit derived signals); anything that sends a Telegram
+message runs in the bot's event loop (JobQueue), not in the API thread's worker.
+
 - Contact memory is keyed by the contact's `user_id`, not the owner's ID.
 - Genuine owner messages use `authored_by="owner"`; generated drafts must not
   become genuine owner messages or teach owner style implicitly.
@@ -40,6 +49,19 @@ Do not restore automatic contact sending from old README examples or phase plans
 - `tests/`: pytest suite; `evals/` and `scripts/run_eval.py`: offline/live evaluation.
 
 See [task and test map](docs/agents/project-map.md) for focused entry points.
+
+## Backlog and agent memory (mandatory)
+
+- Plan execution is tracked in `docs/assistant/BACKLOG.md`. Read it before starting
+  assistant work; update the item's status, date and note on every state change.
+- Always **read** from agentmemory at task start (`memory_recall` / `memory_smart_search`
+  and `memory_lesson_recall`, project `hellomate`) and always **write** to it when you
+  decide, finish or discover something, and when a backlog item changes state
+  (`memory_save`; reusable lessons via `memory_lesson_save`).
+- The repository is public: agentmemory and the private memory directory hold anything
+  sensitive; never copy secrets, infrastructure details or owner ids into the repo.
+- Borrowed designs from Syne (Apache-2.0) and Mitra (no license: ideas only) are recorded
+  in `docs/assistant/BORROWED_SOLUTIONS.md`; log any copied code there and follow its rules.
 
 ## Development and verification
 
