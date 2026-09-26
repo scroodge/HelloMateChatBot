@@ -268,5 +268,17 @@ class AssistantTaskService:
         resume = (self.clock.now() + timedelta(minutes=minutes)).replace(microsecond=0)
         return self._apply(owner_id, task_id, {"next_check_at": resume, **_RESET})
 
+    def postpone_to_tomorrow(self, owner_id: int, task_id: int) -> bool:
+        """The digest's "Tomorrow" button: next check at tomorrow's default time, attempts reset."""
+
+        zone = self.owner_zone(owner_id)
+        tomorrow = self.clock.now().astimezone(zone).date() + timedelta(days=1)
+        at = self.settings.get_time("assistant_default_time", owner_id)
+        return self._apply(
+            owner_id,
+            task_id,
+            {"next_check_at": local_to_utc(tomorrow, at, zone), **_RESET},
+        )
+
     def drop(self, owner_id: int, task_id: int) -> bool:
         return self._apply(owner_id, task_id, {"status": "dropped", "next_check_at": None})

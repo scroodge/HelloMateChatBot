@@ -192,6 +192,29 @@ _LEADING_CONNECTOR = re.compile(r"^(?:мне|to)\b\s*", re.IGNORECASE)
 _EDGE_PUNCTUATION = " \t\n,;:-–—"
 
 
+_LIST_QUERY = re.compile(
+    r"^(?:какие\s+(?:у\s+меня\s+)?(?:есть\s+)?задачи|что\s+у\s+меня\s+(?:по|в)\s+задач\w+"
+    r"|мои\s+задачи|покажи\s+(?:мои\s+)?задачи|список\s+задач"
+    r"|what\s+are\s+my\s+tasks|what\s+tasks\s+do\s+i\s+have|my\s+tasks"
+    r"|show\s+(?:me\s+)?(?:my\s+)?tasks|list\s+(?:my\s+)?tasks)"
+    r"(?:\s+(?:на\s+сегодня|сегодня|for\s+today|today))?$"
+)
+_LIST_TODAY = re.compile(r"(?:на\s+сегодня|сегодня|for\s+today|today)$")
+
+
+def task_list_mode(text: str) -> str | None:
+    """Recognize "какие у меня задачи?" style questions. Returns ``""`` (all open) or ``"today"``.
+
+    The whole message must be the question (a trailing ``?``/``!``/``.`` is ignored), so an
+    ordinary sentence that merely mentions tasks is never taken as a command.
+    """
+
+    normalized = " ".join(text.lower().strip().rstrip("?!. ").split())
+    if _LIST_QUERY.match(normalized) is None:
+        return None
+    return "today" if _LIST_TODAY.search(normalized) else ""
+
+
 def strip_trigger(text: str) -> tuple[bool, str]:
     """Remove a leading trigger phrase (``напомни``, ``remind me``, ``задача:``, ``task:``)."""
 

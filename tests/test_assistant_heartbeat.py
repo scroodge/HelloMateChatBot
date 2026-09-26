@@ -196,9 +196,10 @@ async def test_followups_escalate_then_the_task_gives_up_once(env) -> None:
     assert gave_up.attempts == 3 and gave_up.gave_up_at is not None
     assert gave_up.next_check_at is None and gave_up.status == "open"  # open, never selected
     await env.tick()
-    env.advance(hours=5)
+    env.advance(hours=5)  # evening: the gave-up task appears in the end-of-day digest instead
     await env.tick()
-    assert len(env.notifier.sent) == 3
+    reminders = [text for text in env.notifier.texts if "Итоги дня" not in text]
+    assert len(reminders) == 3 and len(env.notifier.sent) == 4
     assert env.followups == [OWNER, OWNER]  # attempts 2 and 3 count as follow-ups
 
 
@@ -811,3 +812,224 @@ def test_notification_strings_exist_in_both_locales() -> None:
     en = json.loads((locales / "en.json").read_text(encoding="utf-8"))
     keys = {k for k in ru if k.startswith("assistant.task.")}
     assert keys and keys == {k for k in en if k.startswith("assistant.task.")}
+
+
+# -- end-of-day digest (WI-3.14) ---------------------------------------------------------
+
+EVENING = local(2026, 9, 26, 20, 0)
+
+
+def add_overdue(env, title, *, gave_up=False, days_ago=2, owner=OWNER):
+    """An open task the digest should list: gave up, or due more than a day ago."""
+
+    fields = {"next_check_at": None}  # keep the regular heartbeat out of these tests
+    if gave_up:
+        fields.update(attempts=3, gave_up_at=NOW)
+    return env.add(EVENING - timedelta(days=days_ago), title, owner=owner, **fields)
+
+
+def digests(env) -> list[tuple[int, str, list]]:
+    return [sent for sent in env.notifier.sent if "Итоги дня" in sent[1]]
+
+
+@pytest.mark.asyncio
+async def test_the_evening_digest_lists_overdue_tasks_once_per_local_day(env) -> None:
+    gave_up = add_overdue(env, "сдалась", gave_up=True, days_ago=0)
+    old = add_overdue(env, "давно")
+    env.add(EVENING - timedelta(hours=5), "свежая", next_check_at=None)  # still being followed up
+
+    env.clock.set(EVENING - timedelta(minutes=1))
+    await env.tick()
+    assert digests(env) == []  # before digest time
+
+    env.clock.set(EVENING)
+    await env.tick()
+    ((owner, text, buttons),) = digests(env)
+    assert owner == OWNER and "не закрыто задач — 2" in text
+    assert "сдалась" in text and "давно" in text and "свежая" not in text
+    ids = {gave_up.id, old.id}
+    assert {row[0][1] for row in buttons} == {f"task:done:{i}" for i in ids}
+    assert {row[1][1] for row in buttons} == {f"task:tomorrow:{i}" for i in ids}
+    assert {row[2][1] for row in buttons} == {f"task:drop:{i}" for i in ids}
+    assert env.settings.get_str("assistant_last_digest_date", OWNER) == "2026-09-26"
+
+    env.advance(minutes=30)
+    await env.tick()
+    assert len(digests(env)) == 1  # not repeated the same day
+
+    env.clock.set(EVENING + timedelta(days=1))
+    await env.tick()
+    assert len(digests(env)) == 2  # a new local day, still overdue
+
+
+@pytest.mark.asyncio
+async def test_one_digest_per_day_across_restarts(env) -> None:
+    add_overdue(env, "давно")
+    env.clock.set(EVENING)
+    await env.tick()
+    fresh = AssistantHeartbeatService(  # a restarted process: state only in the database
+        tasks=env.tasks,
+        executor=env.executor,
+        decider=RuleDecider(env.tasks),
+        settings=env.settings,
+        settings_service=env.settings_service,
+        admin_user_ids={OWNER, SECOND},
+        clock=env.clock,
+    )
+    await fresh.tick()
+    assert len(digests(env)) == 1
+
+
+@pytest.mark.asyncio
+async def test_nothing_overdue_means_nothing_sent_and_no_date_written(env) -> None:
+    env.add(EVENING + timedelta(days=1), "будущая")
+    env.add(EVENING - timedelta(hours=5), "свежая", next_check_at=None)
+    env.clock.set(EVENING)
+    await env.tick()
+    assert digests(env) == [] and env.settings.get_str("assistant_last_digest_date", OWNER) == ""
+
+
+@pytest.mark.asyncio
+async def test_the_digest_time_setting_is_respected(env) -> None:
+    add_overdue(env, "давно")
+    env.settings.set("assistant_digest_time", OWNER, "21:00")
+    env.clock.set(EVENING)
+    await env.tick()
+    assert digests(env) == []
+    env.clock.set(EVENING + timedelta(hours=1))
+    env.settings.set("assistant_quiet_hours", OWNER, "")
+    await env.tick()
+    assert len(digests(env)) == 1
+
+
+@pytest.mark.asyncio
+async def test_no_digest_for_paused_blocked_or_disabled_owners_or_inside_quiet_hours(env) -> None:
+    add_overdue(env, "давно")
+    env.clock.set(EVENING)
+
+    env.settings.set("assistant_paused_until", OWNER, utc_iso(EVENING + timedelta(hours=1)))
+    await env.tick()
+    env.settings.set("assistant_paused_until", OWNER, "")
+    env.settings.set("assistant_auto_paused", OWNER, "1")
+    await env.tick()
+    env.settings.set("assistant_auto_paused", OWNER, "0")
+    env.settings.set("assistant_blocked", OWNER, "1")
+    await env.tick()
+    env.settings.set("assistant_blocked", OWNER, "0")
+    env.settings.set("assistant_heartbeat_enabled", OWNER, "0")
+    await env.tick()
+    env.settings.set("assistant_heartbeat_enabled", OWNER, "1")
+    env.settings.set("assistant_digest_time", OWNER, "23:00")  # inside the quiet window
+    env.clock.set(local(2026, 9, 26, 23, 30))
+    await env.tick()
+    assert digests(env) == []
+
+    env.settings.set("assistant_quiet_hours", OWNER, "")
+    await env.tick()
+    assert len(digests(env)) == 1  # every skip above was about state, not about the task
+
+
+@pytest.mark.asyncio
+async def test_a_failed_digest_send_is_retried_and_the_date_is_written_only_after_success(
+    env,
+) -> None:
+    add_overdue(env, "давно")
+    env.clock.set(EVENING)
+    env.notifier.fail = NetworkError("boom")
+    await env.tick()
+    assert env.settings.get_str("assistant_last_digest_date", OWNER) == ""
+    assert ("NotifyOwner", "failed:network") in env.log()
+
+    env.notifier.fail = None
+    env.advance(minutes=1)
+    await env.tick()
+    assert len(digests(env)) == 1
+    assert env.settings.get_str("assistant_last_digest_date", OWNER) == "2026-09-26"
+
+
+@pytest.mark.asyncio
+async def test_a_blocked_bot_during_the_digest_sets_the_flag_and_is_not_marked_sent(env) -> None:
+    add_overdue(env, "давно")
+    env.clock.set(EVENING)
+    env.notifier.fail = Forbidden("bot was blocked by the user")
+    await env.tick()
+    assert env.settings.get_bool("assistant_blocked", OWNER)
+    assert env.settings.get_str("assistant_last_digest_date", OWNER) == ""
+    assert env.log() == [("NotifyOwner", "failed:forbidden")]
+
+
+@pytest.mark.asyncio
+async def test_at_most_ten_tasks_are_shown_and_the_rest_counted(env) -> None:
+    for index in range(12):
+        add_overdue(env, f"задача {index}", days_ago=2 + index)
+    env.clock.set(EVENING)
+    await env.tick()
+    ((_, text, buttons),) = digests(env)
+    assert "не закрыто задач — 12" in text and "…и ещё 2" in text
+    assert len(buttons) == 10
+
+
+@pytest.mark.asyncio
+async def test_the_digest_counts_once_against_the_daily_cap(env) -> None:
+    env.settings.set("assistant_daily_notification_cap", OWNER, "1")
+    add_overdue(env, "давно")
+    env.clock.set(EVENING)
+    await env.tick()
+    assert len(digests(env)) == 1 and env.log() == [("NotifyOwner", "executed")]
+
+    fresh = env.add(EVENING - timedelta(minutes=5), "новая")
+    await env.tick()  # the cap is used up: the reminder waits until tomorrow
+    assert len(env.notifier.sent) == 1
+    assert env.get(fresh).attempts == 0
+
+
+@pytest.mark.asyncio
+async def test_each_owner_gets_a_digest_of_their_own_tasks_only(env) -> None:
+    add_overdue(env, "моя", owner=OWNER)
+    add_overdue(env, "чужая", owner=SECOND)
+    add_overdue(env, "посторонний", owner=STRANGER)
+    env.clock.set(EVENING)
+    await env.tick()
+    by_owner = {owner: text for owner, text, _ in digests(env)}
+    assert set(by_owner) == {OWNER, SECOND}
+    assert "моя" in by_owner[OWNER] and "чужая" not in by_owner[OWNER]
+    assert "чужая" in by_owner[SECOND] and "моя" not in by_owner[SECOND]
+
+
+@pytest.mark.asyncio
+async def test_the_tomorrow_button_moves_the_task_to_the_next_default_time(env) -> None:
+    from app.handlers.callbacks import callback_router
+    from app.services.assistant_task_capture import AssistantTaskCapture, TaskCaptureStore
+    from tests.test_task_handlers import make_callback
+
+    task = add_overdue(env, "давно", gave_up=True)
+    env.clock.set(EVENING)
+    context = MagicMock()
+    context.bot_data = {
+        "settings_service": env.settings_service,
+        "admin_user_ids": {OWNER, SECOND},
+        "assistant_task_service": env.tasks,
+        "assistant_task_capture": AssistantTaskCapture(
+            store=TaskCaptureStore(env.clock), tasks=env.tasks, settings=env.settings
+        ),
+    }
+    # Another admin pressing the button changes nothing.
+    other = make_callback(SECOND, f"task:tomorrow:{task.id}")
+    await callback_router(other, context)
+    assert env.get(task).gave_up_at is not None
+
+    press = make_callback(OWNER, f"task:tomorrow:{task.id}")
+    await callback_router(press, context)
+    moved = env.get(task)
+    assert moved.next_check_at == local(2026, 9, 27, 9, 0)  # tomorrow, default time
+    assert (moved.attempts, moved.gave_up_at, moved.status) == (0, None, "open")
+    assert "на завтра" in press.callback_query.edit_message_text.await_args.args[0]
+
+    env.clock.set(local(2026, 9, 27, 9, 0))
+    await env.tick()
+    assert "Напоминание" in env.notifier.texts[-1]  # it comes back as a first reminder
+
+    env.tasks.drop(OWNER, task.id)
+    again = make_callback(OWNER, f"task:tomorrow:{task.id}")
+    await callback_router(again, context)
+    assert again.callback_query.answer.await_args.kwargs.get("show_alert") is True

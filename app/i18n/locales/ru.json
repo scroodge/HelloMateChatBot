@@ -1,6 +1,6 @@
 {
   "start_message": "Привет! Я HelloMate, открытый Telegram-бот для личных чатов. Напиши мне сообщение, и я раз в день поздороваюсь с тобой.",
-  "help_message": "Я HelloMate — помощник для личных чатов и Telegram Business.\n\nКоманды:\n/start — начать\n/help — эта справка\n/about — о боте\n/lang ru|en — язык\n/profile — твой профиль\n/setname <имя> — задать имя\n/mood — отметить настроение\n/moodhistory — история настроения\n/remember <текст> — сохранить заметку\n/dashboard — открыть Mini App (панель управления)\n\nЛичный ассистент (для владельца):\n/assistant — режим ассистента (учитель английского и т.п.); без аргументов покажет свою справку\n/task — задачи и напоминания (только для владельца); /tasks — список\n\nАдмин-команды: /admin",
+  "help_message": "Я HelloMate — помощник для личных чатов и Telegram Business.\n\nКоманды:\n/start — начать\n/help — эта справка\n/about — о боте\n/lang ru|en — язык\n/profile — твой профиль\n/setname <имя> — задать имя\n/mood — отметить настроение\n/moodhistory — история настроения\n/remember <текст> — сохранить заметку\n/dashboard — открыть Mini App (панель управления)\n\nЛичный ассистент (для владельца):\n/assistant — режим ассистента (учитель английского и т.п.); без аргументов покажет свою справку\n/task — задачи и напоминания (только для владельца); /tasks — список; /pause, /resume — пауза напоминаний\n\nАдмин-команды: /admin",
   "about_message": "HelloMate — open-source Telegram companion bot for private chats. Поддерживает приветствия, настройки, настроение, память и AI-ответы.",
   "greeting_disabled": "Приветствия для тебя сейчас отключены.",
   "lang_updated": "Язык изменён на: {language}",
@@ -130,5 +130,16 @@
   "assistant.task.digest_more": "…и ещё {count} — /tasks",
   "assistant.task.btn_snooze_15": "15 мин",
   "assistant.task.btn_snooze_60": "1 час",
-  "assistant.task.btn_snooze_180": "3 часа"
+  "assistant.task.btn_snooze_180": "3 часа",
+  "task_pause_help": "Пауза напоминаний: /pause 30m, /pause 2h, /pause 1d или /pause until 22:00 (не больше 30 дней). Вернуть: /resume.",
+  "task_paused": "⏸ Напоминания на паузе до {when}. Вернуть раньше: /resume. Список задач по-прежнему в /tasks.",
+  "task_pause_status": "⏸ Пауза до {when}. Вернуть раньше: /resume.",
+  "task_pause_status_auto": "⏸ Пауза включилась сама, потому что напоминания остались без ответа. Любая команда /task или /resume вернёт их.",
+  "task_resumed": "▶️ Напоминания возобновлены.",
+  "task_resume_nothing_due": "Просроченных задач нет.",
+  "assistant.task.auto_paused": "⏸ Напоминания остались без ответа, поэтому я поставил их на паузу. Любая команда /task или /resume вернёт их.",
+  "assistant.task.evening_header": "🌙 Итоги дня: не закрыто задач — {count}",
+  "assistant.task.evening_line": "#{id} {when} — {title}",
+  "assistant.task.evening_legend": "✅ Готово · ➡️ На завтра · 🗑 Удалить",
+  "task_tomorrow_ok": "➡️ Перенёс #{id} «{title}» на завтра."
 }

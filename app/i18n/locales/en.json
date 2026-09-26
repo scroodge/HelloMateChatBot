@@ -1,6 +1,6 @@
 {
   "start_message": "Hi! I'm HelloMate, an open-source Telegram bot for private chats. Send me a message and I'll greet you once a day.",
-  "help_message": "I'm HelloMate — a companion for private chats and Telegram Business.\n\nCommands:\n/start — get started\n/help — this help\n/about — about the bot\n/lang ru|en — language\n/profile — your profile\n/setname <name> — set your name\n/mood — log your mood\n/moodhistory — mood history\n/remember <text> — save a note\n/dashboard — open the Mini App (admin panel)\n\nPersonal assistant (owner):\n/assistant — assistant mode (English teacher, etc.); run with no args for help\n/task — tasks and reminders (owner only); /tasks — list\n\nAdmin commands: /admin",
+  "help_message": "I'm HelloMate — a companion for private chats and Telegram Business.\n\nCommands:\n/start — get started\n/help — this help\n/about — about the bot\n/lang ru|en — language\n/profile — your profile\n/setname <name> — set your name\n/mood — log your mood\n/moodhistory — mood history\n/remember <text> — save a note\n/dashboard — open the Mini App (admin panel)\n\nPersonal assistant (owner):\n/assistant — assistant mode (English teacher, etc.); run with no args for help\n/task — tasks and reminders (owner only); /tasks — list; /pause, /resume — pause reminders\n\nAdmin commands: /admin",
   "about_message": "HelloMate is an open-source Telegram companion bot for private chats. It supports greetings, settings, mood tracking, memory, and AI replies.",
   "greeting_disabled": "Greetings are currently disabled for you.",
   "lang_updated": "Language changed to: {language}",
@@ -130,5 +130,16 @@
   "assistant.task.digest_more": "…and {count} more — /tasks",
   "assistant.task.btn_snooze_15": "15 min",
   "assistant.task.btn_snooze_60": "1 hour",
-  "assistant.task.btn_snooze_180": "3 hours"
+  "assistant.task.btn_snooze_180": "3 hours",
+  "task_pause_help": "Pause reminders: /pause 30m, /pause 2h, /pause 1d or /pause until 22:00 (30 days at most). Undo: /resume.",
+  "task_paused": "⏸ Reminders are paused until {when}. Resume sooner: /resume. Your tasks are still in /tasks.",
+  "task_pause_status": "⏸ Paused until {when}. Resume sooner: /resume.",
+  "task_pause_status_auto": "⏸ Paused automatically because reminders went unanswered. Any /task command or /resume brings them back.",
+  "task_resumed": "▶️ Reminders resumed.",
+  "task_resume_nothing_due": "No overdue tasks.",
+  "assistant.task.auto_paused": "⏸ Reminders went unanswered, so I paused them. Any /task command or /resume brings them back.",
+  "assistant.task.evening_header": "🌙 End of day: open tasks — {count}",
+  "assistant.task.evening_line": "#{id} {when} — {title}",
+  "assistant.task.evening_legend": "✅ Done · ➡️ Tomorrow · 🗑 Delete",
+  "task_tomorrow_ok": "➡️ Moved #{id} \"{title}\" to tomorrow."
 }

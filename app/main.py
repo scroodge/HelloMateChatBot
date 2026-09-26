@@ -55,6 +55,8 @@ from app.handlers.mood import mood_command, mood_history_command
 from app.handlers.tasks import (
     cancel_command,
     note_owner_activity,
+    pause_command,
+    resume_command,
     task_command,
     tasks_command,
 )
@@ -63,6 +65,7 @@ from app.jobs.assistant_jobs import TelegramNotifier, register_assistant_jobs
 from app.jobs.greeting_jobs import register_greeting_jobs
 from app.services.assistant_actions import ActionExecutor
 from app.services.assistant_heartbeat_service import AssistantHeartbeatService, RuleDecider
+from app.services.assistant_pause_service import AssistantPauseService
 from app.services.assistant_service import AssistantService
 from app.services.assistant_settings import AssistantSettings, SystemClock
 from app.services.assistant_task_capture import AssistantTaskCapture, TaskCaptureStore
@@ -242,12 +245,21 @@ def build_application(config: Config, database: Database, processing_status_serv
     )
 
     application = ApplicationBuilder().token(config.bot_token).build()
+    assistant_notifier = TelegramNotifier(application)
+    assistant_pause_service = AssistantPauseService(
+        settings=assistant_settings,
+        settings_service=settings_service,
+        tasks=assistant_task_service,
+        notifier=assistant_notifier,
+        clock=assistant_clock,
+    )
     assistant_executor = ActionExecutor(
         tasks=assistant_task_service,
         action_log=database.assistant_action_log,
-        notifier=TelegramNotifier(application),
+        notifier=assistant_notifier,
         settings=assistant_settings,
         clock=assistant_clock,
+        on_followup_sent=assistant_pause_service.on_followup_sent,
     )
     assistant_heartbeat_service = AssistantHeartbeatService(
         tasks=assistant_task_service,
@@ -281,6 +293,7 @@ def build_application(config: Config, database: Database, processing_status_serv
     application.bot_data["assistant_task_service"] = assistant_task_service
     application.bot_data["assistant_task_capture"] = assistant_task_capture
     application.bot_data["assistant_heartbeat_service"] = assistant_heartbeat_service
+    application.bot_data["assistant_pause_service"] = assistant_pause_service
     application.bot_data["reply_service"] = reply_service
     application.bot_data["persona_service"] = persona_service
     application.bot_data["event_service"] = event_service
@@ -346,6 +359,8 @@ def build_application(config: Config, database: Database, processing_status_serv
     application.add_handler(CommandHandler("task", task_command, filters=private_chat))
     application.add_handler(CommandHandler("tasks", tasks_command, filters=private_chat))
     application.add_handler(CommandHandler("cancel", cancel_command, filters=private_chat))
+    application.add_handler(CommandHandler("pause", pause_command, filters=private_chat))
+    application.add_handler(CommandHandler("resume", resume_command, filters=private_chat))
     application.add_handler(CallbackQueryHandler(callback_router))
     if config.business_mode_enabled:
         application.add_handler(BusinessConnectionHandler(business_connection_handler))

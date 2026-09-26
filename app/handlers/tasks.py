@@ -21,6 +21,7 @@ from app.auth.admin import is_admin, require_admin
 from app.handlers.helpers import get_language, is_business_update
 from app.i18n import translate
 from app.models.assistant_task import AssistantTask
+from app.services.assistant_pause_service import AssistantPauseService
 from app.services.assistant_task_capture import (
     ASK_TITLE_TOO_LONG,
     AssistantTaskCapture,
@@ -33,6 +34,7 @@ from app.services.assistant_time_grammar import (
     ASK_PAST,
     ASK_VAGUE,
     strip_trigger,
+    task_list_mode,
 )
 
 logger = logging.getLogger(__name__)
@@ -153,6 +155,7 @@ async def task_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
         return
     tasks, capture = services
     owner_id = update.effective_user.id
+    _note_interaction(context, owner_id)
 
     body = (message.text or "").partition(" ")[2].strip()
     sub, _, arg = body.partition(" ")
@@ -245,6 +248,19 @@ async def tasks_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> N
     owner_id = update.effective_user.id
 
     mode = (message.text or "").partition(" ")[2].strip().lower()
+    _note_interaction(context, owner_id)
+    await message.reply_text(_task_list_text(tasks, capture, owner_id, mode, lang))
+
+
+def _task_list_text(
+    tasks: AssistantTaskService,
+    capture: AssistantTaskCapture,
+    owner_id: int,
+    mode: str,
+    lang: str,
+) -> str:
+    """The text of ``/tasks [today|overdue|all]``, also used for "какие у меня задачи?"."""
+
     listed = tasks.list_tasks(owner_id, include_closed=(mode == "all"))
     now = tasks.clock.now()
     zone = tasks.owner_zone(owner_id)
@@ -255,8 +271,7 @@ async def tasks_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> N
         listed = [t for t in listed if t.due_at and t.due_at < now]
 
     if not listed:
-        await message.reply_text(translate("task_list_empty", lang))
-        return
+        return translate("task_list_empty", lang)
     lines = [translate("task_list_header", lang, count=len(listed))]
     for task in listed[:MAX_LIST_LINES]:
         marker = {"done": "✅ ", "dropped": "🗑 "}.get(task.status, "")
@@ -268,7 +283,74 @@ async def tasks_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> N
         lines.append(marker + line)
     if len(listed) > MAX_LIST_LINES:
         lines.append(translate("task_list_more", lang, count=len(listed) - MAX_LIST_LINES))
-    await message.reply_text("\n".join(lines))
+    return "\n".join(lines)
+
+
+def _note_interaction(context: ContextTypes.DEFAULT_TYPE, owner_id: int) -> None:
+    """Any task command or button counts as the owner answering: streak 0, auto-pause off."""
+
+    pause = context.bot_data.get("assistant_pause_service")
+    if isinstance(pause, AssistantPauseService):
+        pause.reset(owner_id)
+
+
+async def pause_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """Handle ``/pause <N>m|<N>h|<N>d|until HH:MM`` (at most 30 days); no argument = status."""
+
+    message = update.effective_message
+    if message is None or update.effective_user is None or is_business_update(update):
+        return
+    if not await require_admin(update, context):
+        return
+    lang = get_language(update, context)
+    pause = context.bot_data.get("assistant_pause_service")
+    services = _services(context)
+    if not isinstance(pause, AssistantPauseService) or services is None:
+        await message.reply_text(translate("task_not_configured", lang))
+        return
+    capture = services[1]
+    owner_id = update.effective_user.id
+    argument = (message.text or "").partition(" ")[2].strip()
+
+    if not argument:
+        until = pause.paused_until(owner_id)
+        if until is not None:
+            when = capture.format_due(owner_id, until, lang)
+            await message.reply_text(translate("task_pause_status", lang, when=when))
+        elif pause.auto_paused(owner_id):
+            await message.reply_text(translate("task_pause_status_auto", lang))
+        else:
+            await message.reply_text(translate("task_pause_help", lang))
+        return
+    until = pause.pause(owner_id, argument)
+    if until is None:
+        await message.reply_text(translate("task_pause_help", lang))
+        return
+    when = capture.format_due(owner_id, until, lang)
+    await message.reply_text(translate("task_paused", lang, when=when))
+
+
+async def resume_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """Handle ``/resume``: lift both pauses and answer with the due and overdue tasks."""
+
+    message = update.effective_message
+    if message is None or update.effective_user is None or is_business_update(update):
+        return
+    if not await require_admin(update, context):
+        return
+    lang = get_language(update, context)
+    pause = context.bot_data.get("assistant_pause_service")
+    services = _services(context)
+    if not isinstance(pause, AssistantPauseService) or services is None:
+        await message.reply_text(translate("task_not_configured", lang))
+        return
+    tasks, capture = services
+    owner_id = update.effective_user.id
+    pause.resume(owner_id)
+    overdue = _task_list_text(tasks, capture, owner_id, "overdue", lang)
+    if overdue == translate("task_list_empty", lang):
+        overdue = translate("task_resume_nothing_due", lang)
+    await message.reply_text(translate("task_resumed", lang) + "\n\n" + overdue)
 
 
 async def cancel_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -332,7 +414,9 @@ async def handle_trigger_text(update: Update, context: ContextTypes.DEFAULT_TYPE
         return False
     if not isinstance(admin_ids, set) or not is_admin(user.id, admin_ids):
         return False
-    if not strip_trigger(message.text)[0]:
+    is_trigger = strip_trigger(message.text)[0]
+    list_mode = None if is_trigger else task_list_mode(message.text)
+    if not is_trigger and list_mode is None:
         return False
     services = _services(context)
     if services is None:
@@ -340,6 +424,11 @@ async def handle_trigger_text(update: Update, context: ContextTypes.DEFAULT_TYPE
     capture = services[1]
     if not capture.settings.get_bool("assistant_task_triggers_enabled", user.id):
         return False
+    _note_interaction(context, user.id)
+    if list_mode is not None:  # "какие у меня задачи?": answer from the database, no model
+        lang = get_language(update, context)
+        await message.reply_text(_task_list_text(services[0], capture, user.id, list_mode, lang))
+        return True
     lang = get_language(update, context)
     view = capture.start(user.id, message.text, "chat")
     text, markup = render_view(capture, view, user.id, lang)
@@ -386,6 +475,7 @@ async def task_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> N
         await query.answer(translate("task_not_configured", lang), show_alert=True)
         return
     tasks, capture = services
+    _note_interaction(context, owner_id)
 
     parts = (query.data or "").split(":")
     action, args = (parts[1] if len(parts) > 1 else ""), parts[2:]
@@ -393,7 +483,7 @@ async def task_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> N
     if action in ("ok", "edit", "no", "nodue") and args:
         await _draft_callback(query, capture, owner_id, action, args[0], lang)
         return
-    if action in ("done", "drop", "snooze") and args and args[0].isdigit():
+    if action in ("done", "drop", "snooze", "tomorrow") and args and args[0].isdigit():
         task_id = int(args[0])
         await _task_callback(query, tasks, capture, owner_id, action, task_id, args[1:], lang)
         return
@@ -451,6 +541,9 @@ async def _task_callback(
     elif action == "drop":
         changed = tasks.drop(owner_id, task_id)
         text = translate("task_dropped", lang, id=task_id, title=task.title)
+    elif action == "tomorrow":
+        changed = tasks.postpone_to_tomorrow(owner_id, task_id)
+        text = translate("task_tomorrow_ok", lang, id=task_id, title=task.title)
     else:
         minutes = _parse_snooze_minutes(extra[0] if extra else "")
         if minutes is None:

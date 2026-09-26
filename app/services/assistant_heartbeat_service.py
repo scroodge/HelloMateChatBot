@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import logging
 import uuid
+from datetime import datetime, timedelta
 from typing import Protocol
 
 from app.database.util import utc_iso
@@ -106,6 +107,12 @@ class AssistantHeartbeatService:
             except Exception:
                 self.counters["errors"] += 1
                 logger.exception("Heartbeat failed for an owner; continuing with the others")
+        for owner_id in sorted(self.admin_user_ids):
+            try:
+                await self._evening_digest(owner_id, run_id)
+            except Exception:
+                self.counters["errors"] += 1
+                logger.exception("Evening digest failed for an owner; continuing")
         self.settings_service.set_bot_setting("assistant_heartbeat_last_tick", utc_iso(now))
 
     async def _tick_owner(self, owner_id: int, run_id: str) -> None:
@@ -133,3 +140,39 @@ class AssistantHeartbeatService:
             except Exception:
                 self.counters["errors"] += 1
                 logger.exception("Heartbeat action failed; continuing with the others")
+
+    async def _evening_digest(self, owner_id: int, run_id: str) -> None:
+        """Once per owner-local day, from ``assistant_digest_time`` on (WI-3.14).
+
+        Its own selector, because gave-up tasks have no ``next_check_at`` and would never put
+        their owner into the tick's owner set. "Overdue" means gave up, or due more than a day
+        ago; tasks still being followed up are not included, so nobody is nudged twice.
+        """
+
+        if not self.settings.get_bool("assistant_heartbeat_enabled", owner_id):
+            return
+        now = self.clock.now()
+        zone = self.tasks.owner_zone(owner_id)
+        local = now.astimezone(zone)
+        if local.time() < self.settings.get_time("assistant_digest_time", owner_id):
+            return
+        today = local.date().isoformat()
+        if self.settings.get_str("assistant_last_digest_date", owner_id) == today:
+            return
+        if self.settings.get_bool("assistant_blocked", owner_id):
+            return
+        if self.executor.paused(owner_id, now) or self.executor.quiet_hours_active(owner_id, now):
+            return
+        overdue = [t for t in self.tasks.list_tasks(owner_id) if self._is_overdue(t, now)]
+        if not overdue or self.executor.cap_reached(owner_id, now):
+            return
+        overdue.sort(key=lambda t: (t.due_at is None, t.due_at, t.id))
+        lang = self.settings_service.get_language(owner_id)
+        if await self.executor.send_evening_digest(owner_id, overdue, run_id, lang):
+            self.settings.set("assistant_last_digest_date", owner_id, today)  # after the send
+
+    @staticmethod
+    def _is_overdue(task: AssistantTask, now: datetime) -> bool:
+        if task.gave_up_at is not None:
+            return True
+        return task.due_at is not None and now - task.due_at > timedelta(days=1)

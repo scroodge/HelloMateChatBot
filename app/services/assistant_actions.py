@@ -12,6 +12,7 @@ rare duplicate (a crash between send and confirmation) is acceptable; a lost rem
 from __future__ import annotations
 
 import asyncio
+import inspect
 import logging
 import secrets
 from collections.abc import Awaitable, Callable
@@ -29,7 +30,7 @@ from app.i18n import translate
 from app.models.assistant_task import AssistantTask
 from app.services.assistant_settings import AssistantSettings, Clock, SystemClock
 from app.services.assistant_task_service import AssistantTaskService, next_occurrence
-from app.services.assistant_time_grammar import local_to_utc
+from app.services.assistant_time_grammar import format_local, local_to_utc
 
 logger = logging.getLogger(__name__)
 
@@ -101,7 +102,7 @@ class ActionExecutor:
         notifier: Notifier,
         settings: AssistantSettings,
         clock: Clock | None = None,
-        on_followup_sent: Callable[[int], None] | None = None,
+        on_followup_sent: Callable[[int], Awaitable[None] | None] | None = None,
         sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
     ) -> None:
         self.tasks = tasks
@@ -152,6 +153,16 @@ class ActionExecutor:
             self._defer(owner_id, tasks, midnight, "cap", run_id, now)
             return []
         return tasks
+
+    def paused(self, owner_id: int, now: datetime) -> bool:
+        return self._paused(owner_id, now)
+
+    def quiet_hours_active(self, owner_id: int, now: datetime) -> bool:
+        zone = self.tasks.owner_zone(owner_id)
+        return self._quiet_window_end(owner_id, now, zone) is not None
+
+    def cap_reached(self, owner_id: int, now: datetime) -> bool:
+        return self._cap_reached(owner_id, now, self.tasks.owner_zone(owner_id))
 
     def _paused(self, owner_id: int, now: datetime) -> bool:
         if self.settings.get_bool("assistant_auto_paused", owner_id):
@@ -286,6 +297,64 @@ class ActionExecutor:
         )
         await self._confirm(leased, ctx)
 
+    async def send_evening_digest(
+        self, owner_id: int, tasks: list[AssistantTask], run_id: str, lang: str
+    ) -> bool:
+        """Send the end-of-day digest (WI-3.14). True once it was delivered.
+
+        No lease and no attempt is involved: the digest only reads tasks. It counts as one
+        notification against the daily cap, and the "sent today" date is written by the caller
+        only after this returns True, so a failed send is retried on the next tick.
+        """
+
+        now = self.clock.now()
+        ctx = TickContext(owner_id, now, run_id, lang, tuple(tasks))
+        text, buttons = self._render_evening(tasks, owner_id, lang)
+        try:
+            await asyncio.wait_for(
+                self.notifier.send(owner_id, text, buttons), timeout=self.SEND_TIMEOUT
+            )
+        except Forbidden as exc:
+            if not self.settings.get_bool("assistant_blocked", owner_id):
+                self.settings.set("assistant_blocked", owner_id, "1")
+                self.settings.set("assistant_last_probe", owner_id, utc_iso(now))
+                self._log(ctx, "NotifyOwner", "failed:forbidden", error=repr(exc)[:300])
+            return False
+        except Exception as exc:
+            self._log(ctx, "NotifyOwner", "failed:network", error=repr(exc)[:300])
+            return False
+        payload = {"kind": "evening_digest", "task_ids": [t.id for t in tasks]}
+        self._log(ctx, "NotifyOwner", "executed", payload=payload)
+        return True
+
+    def _render_evening(
+        self, tasks: list[AssistantTask], owner_id: int, lang: str
+    ) -> tuple[str, list[list[Button]]]:
+        zone = self.tasks.owner_zone(owner_id)
+        now = self.clock.now()
+        shown = tasks[: self.DIGEST_SHOWN]
+        lines = [translate("assistant.task.evening_header", lang, count=len(tasks))]
+        for task in shown:
+            when = format_local(task.due_at, zone, lang, now) if task.due_at else ""
+            lines.append(
+                translate(
+                    "assistant.task.evening_line", lang, id=task.id, when=when, title=task.title
+                )
+            )
+        if len(tasks) > len(shown):
+            more = len(tasks) - len(shown)
+            lines.append(translate("assistant.task.digest_more", lang, count=more))
+        lines.append(translate("assistant.task.evening_legend", lang))
+        buttons = [
+            [
+                (f"✅ {t.id}", f"task:done:{t.id}"),
+                (f"➡️ {t.id}", f"task:tomorrow:{t.id}"),
+                (f"🗑 {t.id}", f"task:drop:{t.id}"),
+            ]
+            for t in shown
+        ]
+        return "\n".join(lines), buttons
+
     # ------------------------------------------------------------------
     # Confirmation and failures
     # ------------------------------------------------------------------
@@ -312,8 +381,11 @@ class ActionExecutor:
                 values["gave_up_at"] = now
                 values["next_check_at"] = self._next_occurrence(task, owner_id, now)
             await self._confirm_one(task, token, values, ctx)
-            if attempts >= 2 and self.on_followup_sent is not None:
-                self.on_followup_sent(owner_id)
+        # One message is one "ignored" candidate, however many tasks it lists (a digest).
+        if self.on_followup_sent is not None and any(t.attempts >= 1 for t, _ in leased):
+            outcome = self.on_followup_sent(owner_id)
+            if inspect.isawaitable(outcome):
+                await outcome
 
     def _next_occurrence(
         self, task: AssistantTask, owner_id: int, now: datetime
