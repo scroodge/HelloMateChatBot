@@ -344,3 +344,52 @@ def test_fallback_is_really_wired_to_dateparser_for_unknown_forms() -> None:
 
     result = parse("pay the invoice on the 3rd of october at noon")
     assert result.status in ("ok", "none")  # the library may or may not read "noon"; never a crash
+
+
+# -- the owner's own transcript (2026-09-26): "в 1200" was silently ignored -----------------
+
+
+@pytest.mark.parametrize(
+    ("text", "expected", "title"),
+    [
+        ("28 сентября позвонить маме в 1200", (2026, 9, 28, 12, 0), "позвонить маме"),
+        ("28 сентября позвонить в 0930", (2026, 9, 28, 9, 30), "позвонить"),
+        ("завтра в 12 часов позвонить", (2026, 9, 27, 12, 0), "позвонить"),
+        ("завтра в 12.00 позвонить", (2026, 9, 27, 12, 0), "позвонить"),
+        ("завтра в 12ч позвонить", (2026, 9, 27, 12, 0), "позвонить"),
+        ("завтра время 12 позвонить", (2026, 9, 27, 12, 0), "позвонить"),
+    ],
+)
+def test_compact_and_spelled_out_clock_forms(text, expected, title) -> None:
+    result = parse(text, use_fallback=False)
+    assert (result.status, result.due, result.title) == ("ok", local(*expected), title)
+
+
+def test_an_unreadable_time_beside_a_readable_date_asks_instead_of_defaulting() -> None:
+    result = parse("завтра позвонить в 12345", use_fallback=False)
+    assert result.status == "ask" and result.ask == ASK_INVALID and result.due is None
+
+
+def test_a_year_is_not_mistaken_for_a_time() -> None:
+    assert parse("в 2026 году завтра позвонить", use_fallback=False).status == "ok"
+
+
+def test_parse_reports_whether_a_day_was_named() -> None:
+    assert parse("в 12 позвонить", use_fallback=False).date_given is False
+    assert parse("завтра в 12 позвонить", use_fallback=False).date_given is True
+    assert parse("в 12 позвонить", use_fallback=False).local_time == time(12, 0)
+
+
+@pytest.mark.parametrize(
+    ("answer", "prepared"),
+    [
+        ("нет время 12", "время 12"),
+        ("Нет, в 15:30", "в 15:30"),
+        ("12", "в 12"),
+        ("1200", "в 1200"),
+        ("9:30", "в 9:30"),
+        ("новый заголовок", "новый заголовок"),
+    ],
+)
+def test_prepare_answer(answer, prepared) -> None:
+    assert grammar.prepare_answer(answer) == prepared

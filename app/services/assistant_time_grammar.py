@@ -37,6 +37,8 @@ class TimeParse:
     due: datetime | None = None  # aware UTC
     ask: str | None = None
     rolled_to_tomorrow: bool = False  # R2: the time had passed today
+    date_given: bool = False  # the text named a day (not just a clock time)
+    local_time: time | None = None  # the clock time or part of day named in the text
 
 
 def local_to_utc(day: date, at: time, zone: ZoneInfo) -> datetime:
@@ -162,13 +164,16 @@ _MONTH_DAY = re.compile(
 
 _ISO_DATE = re.compile(r"(?<![\d.:/-])(\d{4})-(\d{2})-(\d{2})(?![\d:]|[./-]\d)")
 # Date-like text the grammar did not understand: never leave it silently in the title.
+_TIME_LEFTOVER = re.compile(r"\b(?:в|во|at|к)\s+\d{3,}\b(?!\s*(?:году|год|г\b))")
 _DATE_LEFTOVER = re.compile(
     r"(?<![\d:])(?:\d{4}-\d{1,2}-\d{1,2}|\d{1,2}/\d{1,2}(?:/\d{2,4})?)(?![\d:])|\bчерез\b|\bin\s+\d"
 )
 
 _CLOCK = re.compile(
-    r"(?<![\w:./-])(?:(в|во|к|at|by)\s+)?(\d{1,2})(?::(\d{2}))?\s*"
-    r"(a\.m\.|p\.m\.|am|pm|утра|утром|дня|днём|днем|вечера|вечером|ночи|ночью)?(?![\w:])"
+    r"(?<![\w:./-])(?:(в|во|к|at|by|время|time)\s+)?"
+    r"(?:(\d{1,2})[:.](\d{2})|(\d{3,4})|(\d{1,2}))\s*"
+    r"(a\.m\.|p\.m\.|am|pm|утра|утром|дня|днём|днем|вечера|вечером|ночи|ночью)?"
+    r"(?:\s*(?:часов|часа|час|ч|h)(?![\w]))?(?![\w:])"
 )
 _UNIT_AFTER = re.compile(r"\s*(?:минут|мин\b|дн|недел|раз\b|шт|кг|руб|%|месяц|лет\b|год)")
 
@@ -193,6 +198,19 @@ def strip_trigger(text: str) -> tuple[bool, str]:
     if match is None:
         return False, text.strip()
     return True, text[match.end() :].strip()
+
+
+_FILLER = re.compile(r"^\s*(?:нет|не так|неа|no|nope)\b[\s,.!:;-]*", re.IGNORECASE)
+_BARE_TIME_ANSWER = re.compile(r"^\d{1,2}(?:[:.]\d{2})?$|^\d{3,4}$")
+
+
+def prepare_answer(text: str) -> str:
+    """Normalize an owner's answer to "when?" or "edit": drop "нет,", read "12" as "в 12"."""
+
+    text = _FILLER.sub("", text).strip()
+    if _BARE_TIME_ANSWER.match(text):
+        return f"в {text}"
+    return text
 
 
 # -- parsing ---------------------------------------------------------------------------
@@ -394,9 +412,18 @@ def _collect(low: str) -> tuple[_Parts, _Spans]:
     spans.find(_WEEKDAY, weekday)
 
     def clock(match: re.Match[str]) -> bool:
-        preposition, hour_text, minute_text, suffix = match.groups()
+        preposition, hour_text, minute_text, compact, bare, suffix = match.groups()
+        separator = low[match.start(2) + len(hour_text)] if hour_text else ""
+        if compact:  # "1200", "930": hours and minutes without a separator
+            hour_text, minute_text = compact[:-2], compact[-2:]
+        elif bare:
+            hour_text = bare
         # A bare number is not a time: it needs "в"/"at", a colon or a part-of-day word.
-        if preposition is None and minute_text is None and suffix is None:
+        # "12.00" needs a preposition too (it may be a date), and so does "1200".
+        if preposition is None and suffix is None and (compact or minute_text is None):
+            if not (minute_text is not None and separator == ":"):
+                return False
+        if separator == "." and preposition is None:
             return False
         if _UNIT_AFTER.match(low, match.end()):
             return False
@@ -495,14 +522,32 @@ def parse_task_text(
 
     if _DATE_LEFTOVER.search(title.lower()):
         return TimeParse("ask", title, ask=ASK_VAGUE)  # an unread date beside a readable time
+    if _TIME_LEFTOVER.search(title.lower()):
+        return TimeParse("ask", title, ask=ASK_INVALID)  # an unread time beside a readable date
 
     resolved = _resolve(parts, now, zone, default_time)
     if isinstance(resolved, str):
         return TimeParse("ask", title, ask=resolved)
     due, rolled = resolved
+    date_given = any(
+        value is not None
+        for value in (
+            parts.duration,
+            parts.duration_days,
+            parts.day_offset,
+            parts.weekday,
+            parts.month_day,
+        )
+    )
+    found = {
+        "due": due,
+        "rolled_to_tomorrow": rolled,
+        "date_given": date_given,
+        "local_time": parts.clock or parts.part_of_day,
+    }
     if not title:
-        return TimeParse("ask", "", due=due, ask=ASK_TITLE, rolled_to_tomorrow=rolled)
-    return TimeParse("ok", title, due=due, rolled_to_tomorrow=rolled)
+        return TimeParse("ask", "", ask=ASK_TITLE, **found)
+    return TimeParse("ok", title, **found)
 
 
 def _resolve(

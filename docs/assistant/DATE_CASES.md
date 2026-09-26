@@ -99,3 +99,13 @@ Each of these first produced a confident wrong answer and now resolves correctly
 - "в следующий вторник" left "в следующий" in the title.
 - Numeric dates `дд.мм` and `дд.мм.гггг` are read by the grammar (day first); `dateparser` cannot read
   `03.10` and reads `10/03` month-first, so slash dates are always asked about.
+
+## Found by the owner in the test bot (2026-09-26), fixed and covered
+
+- "28 сентября позвонить маме в 1200": "в 1200" was ignored, the time silently became 09:00 and
+  "в 1200" stayed in the title. Now `в 1200`, `в 0930`, `в 12.00`, `в 12 часов`, `в 12ч` and
+  `время 12` are times; an unreadable `в <3+ digits>` beside a readable date asks instead of
+  defaulting (a year such as "в 2026 году" is exempt).
+- Editing with "нет время 12" replaced the whole title. Answers to "when?" and "edit" now drop a
+  leading "нет,", read a bare number as an hour ("12" means "в 12"), and a time-only answer keeps
+  the day of the draft. If that moment is already past the bot asks again instead of moving it.

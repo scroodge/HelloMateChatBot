@@ -135,8 +135,8 @@ def test_edit_replaces_the_draft_from_the_next_message(env) -> None:
     capture.edit(OWNER, draft.draft_id)
     view = capture.reply(OWNER, "Позвонить Ане")  # no time: text is the new title
     assert view.draft.title == "Позвонить Ане"
-    # A time-only reply is parsed afresh: "в 21:30" means today, so the date moved with it.
-    assert view.draft.due == local(2026, 9, 26, 21, 30)
+    # A time-only reply changes the time and keeps the draft's day (28 September).
+    assert view.draft.due == local(2026, 9, 28, 21, 30)
 
 
 def test_drafts_expire_after_ten_minutes_and_questions_after_five(env) -> None:
@@ -200,3 +200,38 @@ def test_cancel_drops_the_pending_question_and_its_draft(env) -> None:
 def test_format_due_uses_the_owner_zone(env) -> None:
     capture, _, _ = env
     assert capture.format_due(OWNER, local(2026, 10, 2, 10, 0), "ru") == "пятница, 2 октября, 10:00"
+
+
+def test_a_time_only_answer_keeps_the_day_of_the_draft(env) -> None:
+    """Regression: "нет время 12" after "28 сентября ... в 1200" used to replace the title."""
+
+    capture, _, _ = env
+    view = capture.start(OWNER, "28 сентября позвонить маме в 1200", "command")
+    assert (view.draft.title, view.draft.due) == ("позвонить маме", local(2026, 9, 28, 12, 0))
+
+    capture.edit(OWNER, view.draft.draft_id)
+    view = capture.reply(OWNER, "нет время 15")
+    assert view.kind == "confirm"
+    assert (view.draft.title, view.draft.due) == ("позвонить маме", local(2026, 9, 28, 15, 0))
+
+    capture.edit(OWNER, view.draft.draft_id)
+    assert capture.reply(OWNER, "12").draft.due == local(
+        2026, 9, 28, 12, 0
+    )  # a bare number is an hour
+    capture.edit(OWNER, view.draft.draft_id)
+    assert capture.reply(OWNER, "Нет, в 18:45").draft.due == local(2026, 9, 28, 18, 45)
+
+
+def test_a_time_only_answer_that_is_already_past_on_the_kept_day_asks_again(env) -> None:
+    capture, _, clock = env
+    view = capture.start(OWNER, "сегодня в 20:00 позвонить", "command")
+    capture.edit(OWNER, view.draft.draft_id)
+    reply = capture.reply(OWNER, "в 9")  # 09:00 today is gone (it is 14:00)
+    assert reply.kind == "ask_when" and reply.reason == "past"
+    assert view.draft.due == local(2026, 9, 26, 20, 0)  # the draft itself is unchanged
+
+
+def test_a_bare_hour_answers_the_when_question(env) -> None:
+    capture, _, _ = env
+    capture.start(OWNER, "купить хлеб", "command")
+    assert capture.reply(OWNER, "18").draft.due == local(2026, 9, 26, 18, 0)

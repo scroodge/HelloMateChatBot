@@ -18,11 +18,14 @@ from app.models.assistant_task import AssistantTask
 from app.services.assistant_settings import AssistantSettings, Clock, SystemClock
 from app.services.assistant_task_service import MAX_TITLE_CHARS, AssistantTaskService, TaskError
 from app.services.assistant_time_grammar import (
+    ASK_PAST,
     ASK_TITLE,
     ASK_WHEN,
     TimeParse,
     format_local,
+    local_to_utc,
     parse_task_text,
+    prepare_answer,
 )
 
 DRAFT_TTL = timedelta(minutes=10)
@@ -181,17 +184,27 @@ class AssistantTaskCapture:
                 return self._ask(draft, "ask_title", ASK_TITLE_TOO_LONG)
             return self._advance(self.store.replace_draft(draft, title=text), None, False)
 
-        result = self._parse(owner_id, text)
+        answer = prepare_answer(text)  # "нет, 12" -> "в 12"
+        result = self._parse(owner_id, answer)
         if result.due is None:
             if pending.kind == "edit_draft":
                 # "Изменить" with no time in the text: the text is a new title, the time stays.
-                if not text or len(text) > MAX_TITLE_CHARS:
+                if not answer or len(answer) > MAX_TITLE_CHARS:
                     return self._ask(draft, "edit_draft", ASK_TITLE_TOO_LONG)
-                return self._advance(self.store.replace_draft(draft, title=text), None, False)
+                return self._advance(self.store.replace_draft(draft, title=answer), None, False)
             return self._ask(draft, "ask_when", result.ask or ASK_WHEN)
+
+        due, rolled = result.due, result.rolled_to_tomorrow
+        if draft.due is not None and result.local_time is not None and not result.date_given:
+            # A bare time ("в 12:00") changes the time and keeps the draft's day.
+            zone = self.tasks.owner_zone(owner_id)
+            due = local_to_utc(draft.due.astimezone(zone).date(), result.local_time, zone)
+            rolled = False
+            if due <= self.tasks.clock.now():
+                return self._ask(draft, pending.kind, ASK_PAST)
         title = result.title or draft.title
-        updated = self.store.replace_draft(draft, title=title, due=result.due, untimed=False)
-        return self._advance(updated, None, result.rolled_to_tomorrow)
+        updated = self.store.replace_draft(draft, title=title, due=due, untimed=False)
+        return self._advance(updated, None, rolled)
 
     def edit(self, owner_id: int, draft_id: str) -> CaptureView:
         draft = self.store.get_draft(owner_id, draft_id)
