@@ -48,6 +48,11 @@ model answer (a good one, or a misbehaving one that tries to store a password, a
 fact) with the bot's own strict parser; `remember_trigger` covers the explicit "запомни …" parser.
 It tests the rules and guards, not the model's judgement. `never-store` is a critical category.
 
+`evals/assistant/web_search_prefilter.jsonl` covers the assistant web-search grounding pre-filter
+(WI-3.16, ADR 0006): `needs_search` decides, on a keyword pattern alone, whether a message is a
+direct ask to look something current up. No network and no model; the actual SearXNG call is the
+owner's own instance and is not exercised here.
+
 ```bash
 python scripts/run_assistant_eval.py --output-json /tmp/assistant-eval.json --output-report /tmp/assistant-eval.md
 ```

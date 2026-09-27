@@ -129,6 +129,7 @@ Rules:
 | `app/services/assistant_context.py` | Typed context compilation for assistant prompts |
 | `app/services/assistant_memory_service.py` | Facts: write filter, conflict resolution, decay, search |
 | `app/services/assistant_history_service.py` | Semantic search/expand over assistant history |
+| `app/services/web_search_service.py` | Web-search grounding for a direct owner lookup (WI-3.16, ADR 0006); HTTP client to a self-hosted SearXNG |
 | `app/services/assistant_directives_service.py` | Persona/purpose/goal/standing instruction CRUD |
 | `app/services/assistant_task_service.py` | `TaskService`: lifecycle, recurrence, snooze, timezone handling, in-memory task drafts |
 | `app/services/assistant_time_grammar.py` | Pure ru/en time grammar and guarded `dateparser` fallback (ADR 0004) |

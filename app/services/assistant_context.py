@@ -46,6 +46,9 @@ CAPABILITY_RULES = (
     "- If the owner marked a task done or deleted it by mistake and wants it back, tell them to "
     "write /task reopen <id> (or tap the Undo button under that confirmation). You cannot do it "
     "for them.\n"
+    '- A "Web search results" block below, if present, is what a search just found for this '
+    "message; cite the linked source for anything you use from it. If that block is absent you "
+    "have not searched the web this turn — never claim you looked something up online.\n"
     "- Use the facts below when they are relevant; do not invent facts about the owner."
 )
 
@@ -94,6 +97,7 @@ class AssistantContextCompiler:
         open_tasks: Sequence[AssistantTask] = (),
         directives: Sequence[str] = (),
         memories: Sequence[str] = (),
+        search_results: Sequence[str] = (),
         live_messages: Sequence[dict[str, str]] = (),
     ) -> AssistantContext:
         local = now.astimezone(zone)
@@ -117,6 +121,12 @@ class AssistantContextCompiler:
                 "directives",
                 self._list("Standing instructions from the owner:", directives),
                 priority=800,
+            ),
+            context_block(
+                "search",
+                self._list("Web search results:", search_results),
+                priority=750,
+                sensitivity="private",
             ),
             context_block(
                 "memory",

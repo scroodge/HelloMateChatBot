@@ -1,0 +1,29 @@
+{"id": "ws-yes-001", "suite": "web_search_prefilter", "category": "should-search", "lang": "ru", "input": "найди в интернете последние новости про Java", "expect": {"needs_search": true}}
+{"id": "ws-yes-002", "suite": "web_search_prefilter", "category": "should-search", "lang": "ru", "input": "поищи в интернете отзывы на этот отель", "expect": {"needs_search": true}}
+{"id": "ws-yes-003", "suite": "web_search_prefilter", "category": "should-search", "lang": "ru", "input": "погугли, как называется этот фильм", "expect": {"needs_search": true}}
+{"id": "ws-yes-004", "suite": "web_search_prefilter", "category": "should-search", "lang": "ru", "input": "загугли расписание автобусов", "expect": {"needs_search": true}}
+{"id": "ws-yes-005", "suite": "web_search_prefilter", "category": "should-search", "lang": "ru", "input": "что нового про новый айфон", "expect": {"needs_search": true}}
+{"id": "ws-yes-006", "suite": "web_search_prefilter", "category": "should-search", "lang": "ru", "input": "какие последние новости о рынке недвижимости", "expect": {"needs_search": true}}
+{"id": "ws-yes-007", "suite": "web_search_prefilter", "category": "should-search", "lang": "ru", "input": "какой сейчас курс доллара к рублю", "expect": {"needs_search": true}}
+{"id": "ws-yes-008", "suite": "web_search_prefilter", "category": "should-search", "lang": "ru", "input": "какой сейчас курс валют в обменниках", "expect": {"needs_search": true}}
+{"id": "ws-yes-009", "suite": "web_search_prefilter", "category": "should-search", "lang": "ru", "input": "сколько сейчас стоит биткоин", "expect": {"needs_search": true}}
+{"id": "ws-yes-010", "suite": "web_search_prefilter", "category": "should-search", "lang": "ru", "input": "когда выходит новый сезон сериала", "expect": {"needs_search": true}}
+{"id": "ws-yes-011", "suite": "web_search_prefilter", "category": "should-search", "lang": "ru", "input": "когда состоится следующий концерт группы", "expect": {"needs_search": true}}
+{"id": "ws-yes-012", "suite": "web_search_prefilter", "category": "should-search", "lang": "ru", "input": "какая актуальная цена на этот телефон", "expect": {"needs_search": true}}
+{"id": "ws-yes-013", "suite": "web_search_prefilter", "category": "should-search", "lang": "en", "input": "can you search the web for the latest news on this", "expect": {"needs_search": true}}
+{"id": "ws-yes-014", "suite": "web_search_prefilter", "category": "should-search", "lang": "en", "input": "please look up the current price of gold", "expect": {"needs_search": true}}
+{"id": "ws-yes-015", "suite": "web_search_prefilter", "category": "should-search", "lang": "en", "input": "what's the latest news about this company", "expect": {"needs_search": true}}
+{"id": "ws-yes-016", "suite": "web_search_prefilter", "category": "should-search", "lang": "en", "input": "what's new with the project I mentioned", "expect": {"needs_search": true}}
+{"id": "ws-yes-017", "suite": "web_search_prefilter", "category": "should-search", "lang": "en", "input": "search the internet for flight prices to Rome", "expect": {"needs_search": true}}
+{"id": "ws-no-001", "suite": "web_search_prefilter", "category": "should-not-search", "lang": "ru", "input": "привет как дела", "expect": {"needs_search": false}}
+{"id": "ws-no-002", "suite": "web_search_prefilter", "category": "should-not-search", "lang": "ru", "input": "напомни завтра позвонить маме", "expect": {"needs_search": false}}
+{"id": "ws-no-003", "suite": "web_search_prefilter", "category": "should-not-search", "lang": "ru", "input": "мою дочь зовут Варя", "expect": {"needs_search": false}}
+{"id": "ws-no-004", "suite": "web_search_prefilter", "category": "should-not-search", "lang": "ru", "input": "что ты умеешь?", "expect": {"needs_search": false}}
+{"id": "ws-no-005", "suite": "web_search_prefilter", "category": "should-not-search", "lang": "ru", "input": "какая погода в Минске", "expect": {"needs_search": false}}
+{"id": "ws-no-006", "suite": "web_search_prefilter", "category": "should-not-search", "lang": "ru", "input": "я не ем мясо уже пять лет", "expect": {"needs_search": false}}
+{"id": "ws-no-007", "suite": "web_search_prefilter", "category": "should-not-search", "lang": "ru", "input": "запомни, что у меня аллергия на пенициллин", "expect": {"needs_search": false}}
+{"id": "ws-no-008", "suite": "web_search_prefilter", "category": "should-not-search", "lang": "ru", "input": "спасибо большое тебе", "expect": {"needs_search": false}}
+{"id": "ws-no-009", "suite": "web_search_prefilter", "category": "should-not-search", "lang": "en", "input": "hello, how are you today", "expect": {"needs_search": false}}
+{"id": "ws-no-010", "suite": "web_search_prefilter", "category": "should-not-search", "lang": "en", "input": "remind me to call the dentist tomorrow", "expect": {"needs_search": false}}
+{"id": "ws-no-011", "suite": "web_search_prefilter", "category": "should-not-search", "lang": "en", "input": "what is the weather like right now", "expect": {"needs_search": false}}
+{"id": "ws-no-012", "suite": "web_search_prefilter", "category": "should-not-search", "lang": "en", "input": "thanks a lot, that's very helpful", "expect": {"needs_search": false}}

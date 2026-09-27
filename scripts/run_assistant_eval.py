@@ -30,6 +30,7 @@ from app.evals.assistant_eval import (  # noqa: E402
 DEFAULT_DATASETS = [
     PROJECT_ROOT / "evals" / "assistant" / "task_parsing.jsonl",
     PROJECT_ROOT / "evals" / "assistant" / "memory_filter.jsonl",
+    PROJECT_ROOT / "evals" / "assistant" / "web_search_prefilter.jsonl",
 ]
 
 

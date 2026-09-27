@@ -108,6 +108,7 @@ from app.services.style_service import StyleService
 from app.services.suggestions_service import SuggestionsService
 from app.services.summary_service import SummaryService
 from app.services.weather_service import WeatherService
+from app.services.web_search_service import WebSearchService
 
 logger = logging.getLogger(__name__)
 
@@ -261,6 +262,8 @@ def build_application(config: Config, database: Database, processing_status_serv
         min_score=config.recall_min_score,
     )
     assistant_service.attach_history(assistant_history_service)
+    assistant_web_search_service = WebSearchService(base_url=config.searxng_base_url)
+    assistant_service.attach_search(assistant_web_search_service)
     recall_service = RecallService(
         memory_service=memory_service,
         embedding_service=embedding_service,
@@ -346,6 +349,7 @@ def build_application(config: Config, database: Database, processing_status_serv
     application.bot_data["assistant_task_service"] = assistant_task_service
     application.bot_data["assistant_memory_capture"] = assistant_memory_capture
     application.bot_data["assistant_history_service"] = assistant_history_service
+    application.bot_data["assistant_web_search_service"] = assistant_web_search_service
     application.bot_data["assistant_task_capture"] = assistant_task_capture
     application.bot_data["assistant_heartbeat_service"] = assistant_heartbeat_service
     application.bot_data["assistant_pause_service"] = assistant_pause_service

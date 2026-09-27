@@ -79,6 +79,7 @@ def test_block_order_snapshot() -> None:
     context = compile_(
         directives=["Отвечай кратко."],
         memories=["Дочь зовут Варя."],
+        search_results=["Курс доллара 3.2 (example.com)"],
         open_tasks=[
             task(3, "без срока"),
             task(2, "завтра", local(2026, 9, 27, 9, 0)),
@@ -89,6 +90,7 @@ def test_block_order_snapshot() -> None:
         f"{CAPABILITY_RULES}\n\n"
         "Current local time: Saturday, 26 September 2026, 14:00 (Europe/Minsk).\n\n"
         "Standing instructions from the owner:\n- Отвечай кратко.\n\n"
+        "Web search results:\n- Курс доллара 3.2 (example.com)\n\n"
         "What you know about the owner:\n- Дочь зовут Варя.\n\n"
         "The owner's open tasks:\n"
         "- #1 Sat 26 Sep 13:00 (overdue): просроченная\n"
@@ -101,6 +103,7 @@ def test_block_order_snapshot() -> None:
         "rules",
         "time",
         "directives",
+        "search",
         "memory",
         "tasks",
     ]
@@ -111,6 +114,8 @@ def test_empty_blocks_are_omitted_and_rules_and_time_always_stay() -> None:
     assert text.startswith("Rules:") and "Current local time:" in text
     for header in ("Standing instructions", "What you know", "open tasks"):
         assert header not in text
+    assert "Web search results:\n" not in text  # the rule mentions the phrase; the block itself
+    # (with its trailing colon) only appears when there is something to show.
 
 
 def test_the_persona_prefix_is_stable_while_the_context_changes() -> None:
@@ -135,6 +140,12 @@ def test_the_rules_forbid_promising_reminders() -> None:
 def test_the_rules_point_to_task_reopen_for_an_undo() -> None:
     assert "/task reopen" in CAPABILITY_RULES
     assert "You cannot do it for them" in CAPABILITY_RULES
+
+
+def test_the_rules_require_citing_search_results_and_forbid_a_false_claim() -> None:
+    assert "Web search results" in CAPABILITY_RULES
+    assert "cite the linked source" in CAPABILITY_RULES
+    assert "never claim you looked something up online" in CAPABILITY_RULES
 
 
 def test_time_uses_the_owners_zone() -> None:

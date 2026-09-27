@@ -107,6 +107,54 @@ client over a configured base URL (`SEARXNG_BASE_URL`, the same shape as `LLM_BA
 them on their own infrastructure (kept out of this repository per the privacy rule), the same
 split of responsibility as the local Ollama server today.
 
+## Deployment (owner-run; no real host/IP in this repo)
+
+SearXNG is its own, independent Docker Compose project — not part of this repository, the same
+relationship the bot already has with its local Ollama server. Steps (adjust paths/names to your
+box):
+
+1. `mkdir -p /opt/searxng/searxng`
+2. `/opt/searxng/docker-compose.yml`:
+   ```yaml
+   services:
+     searxng:
+       image: searxng/searxng:latest
+       container_name: searxng
+       volumes:
+         - ./searxng:/etc/searxng:rw
+       environment:
+         - SEARXNG_BASE_URL=http://searxng:8080/
+       restart: unless-stopped
+       networks:
+         - hellomate_default   # the network your HelloMate compose project already created;
+                                 # confirm the exact name with `docker network ls`
+   networks:
+     hellomate_default:
+       external: true
+   ```
+   No host port is published: SearXNG is reachable only from containers on that same network
+   (i.e. from the bot container), never from the internet.
+3. First run so the image writes its default `settings.yml` into the mounted volume, then stop:
+   `cd /opt/searxng && docker compose up -d && sleep 5 && docker compose down`
+4. Append to `searxng/settings.yml` (`use_default_settings` is already `true` in the generated
+   file, so this only overrides what's listed):
+   ```yaml
+   server:
+     secret_key: "GENERATE-YOUR-OWN-RANDOM-VALUE"   # e.g. `openssl rand -hex 32`
+     limiter: false        # fine for a single trusted internal caller behind no public port
+     image_proxy: false
+   search:
+     formats:
+       - html
+       - json
+   ```
+5. `docker compose up -d`, then verify from the same network:
+   `docker run --rm --network hellomate_default curlimages/curl -s "http://searxng:8080/search?q=test&format=json"`
+   — a JSON body (not HTML, not an error) means it works.
+6. Set `SEARXNG_BASE_URL=http://searxng:8080` in the bot's `.env` and redeploy the bot so it
+   joins/uses that value (see `.env.example`); do this together with deploying the code from
+   WI-3.16, not before, so the container isn't restarted for a setting nothing reads yet.
+
 ## Consequences
 
 - Whichever backend is chosen, it is a new place the owner's own words can leave the server (or a

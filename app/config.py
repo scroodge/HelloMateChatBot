@@ -177,6 +177,9 @@ class Config:
     recall_min_chars: int
     recall_min_score: float
     recall_backfill_batch: int
+    # Self-hosted SearXNG for assistant web-search grounding (WI-3.16, ADR 0006). Empty = the
+    # feature is off; the owner runs the SearXNG instance themselves (never provisioned here).
+    searxng_base_url: str = ""
     # The assistant's own LLM group (ADR 0003). These hold the *resolved* values: when none of
     # ASSISTANT_LLM_PROVIDER/BASE_URL/MODEL/API_KEY is set they equal the global group.
     assistant_llm_provider: str = ""
@@ -324,6 +327,7 @@ class Config:
         if not 0.0 <= recall_min_score <= 1.0:
             raise ConfigError("RECALL_MIN_SCORE must be between 0.0 and 1.0.")
         recall_backfill_batch = int(os.getenv("RECALL_BACKFILL_BATCH", "50"))
+        searxng_base_url = os.getenv("SEARXNG_BASE_URL", "").strip().rstrip("/")
         if recall_backfill_batch < 1:
             raise ConfigError("RECALL_BACKFILL_BATCH must be >= 1.")
 
@@ -382,5 +386,6 @@ class Config:
             recall_min_chars=recall_min_chars,
             recall_min_score=recall_min_score,
             recall_backfill_batch=recall_backfill_batch,
+            searxng_base_url=searxng_base_url,
             **assistant_llm,
         )

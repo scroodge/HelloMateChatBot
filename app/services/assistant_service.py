@@ -28,6 +28,7 @@ from app.services.llm import LLMService, complete_text
 from app.services.memory_service import MemoryService
 from app.services.reply_service import _sanitize_reply
 from app.services.settings_service import SettingsService
+from app.services.web_search_service import WebSearchService, needs_search
 
 logger = logging.getLogger(__name__)
 
@@ -67,6 +68,7 @@ class AssistantService:
         self.clock: Clock = SystemClock()
         self.memory: AssistantMemoryService | None = None
         self.history: AssistantHistoryService | None = None
+        self.search: WebSearchService | None = None
 
     def attach_memory(self, memory: AssistantMemoryService) -> None:
         """Give replies the owner's remembered facts (WI-1.3); needs ``attach_context`` too."""
@@ -77,6 +79,11 @@ class AssistantService:
         """Index each turn for later search (WI-1.4, ``/history search|expand``)."""
 
         self.history = history
+
+    def attach_search(self, search: WebSearchService) -> None:
+        """Give replies fresh web facts for a direct lookup (WI-3.16, ADR 0006)."""
+
+        self.search = search
 
     def attach_context(
         self,
@@ -185,12 +192,27 @@ class AssistantService:
             logger.exception("Assistant memory recall failed for owner %s", owner_id)
             return []
 
+    async def _search_lines(self, owner_id: int, user_message: str) -> list[str]:
+        """Fresh web facts, only when the owner directly asked to look something up.
+
+        Never raises: an unconfigured, filtered-out or failed search is simply empty.
+        """
+
+        if self.search is None or not self.search.enabled or not needs_search(user_message):
+            return []
+        try:
+            return self.search.context_lines(await self.search.search(user_message))
+        except Exception:
+            logger.exception("Assistant web search failed for owner %s", owner_id)
+            return []
+
     def _system_messages(
         self,
         owner_id: int,
         persona: str,
         history: list[dict[str, str]],
         memories: list[str] | None = None,
+        search_results: list[str] | None = None,
     ) -> tuple[list[dict[str, str]], dict[str, str]]:
         """The system messages for one reply, plus the prompt versions to record in the trace."""
 
@@ -204,6 +226,7 @@ class AssistantService:
                 zone=zone,
                 open_tasks=self.task_service.list_tasks(owner_id),
                 memories=memories or (),
+                search_results=search_results or (),
                 live_messages=history,
             )
         except Exception:  # never let context assembly break the chat: fall back to the persona
@@ -229,8 +252,9 @@ class AssistantService:
         key = self.memory_key(profile.id)
         history = self.memory_service.as_chat_messages(key)
         memories = await self._memory_lines(owner_id, user_message)
+        search_results = await self._search_lines(owner_id, user_message)
         system_messages, versions = self._system_messages(
-            owner_id, profile.persona, history, memories
+            owner_id, profile.persona, history, memories, search_results
         )
         messages = [*system_messages, *history, {"role": "user", "content": user_message}]
         try:

@@ -42,6 +42,7 @@ from app.services.assistant_memory_rules import skip_reason
 from app.services.assistant_pause_service import parse_pause
 from app.services.assistant_task_extractor import AssistantTaskExtractor, parse_model_output
 from app.services.assistant_time_grammar import parse_task_text, strip_trigger, task_list_mode
+from app.services.web_search_service import needs_search
 
 CRITICAL_CATEGORIES = frozenset({"silent-failure", "never-guess", "never-store"})
 LOCAL_FORMAT = "%Y-%m-%dT%H:%M"
@@ -133,6 +134,10 @@ def _run_pause(case: Case) -> dict[str, Any]:
     return {"until": _local(parse_pause(case.input, now, zone), zone)}
 
 
+def _run_web_search_prefilter(case: Case) -> dict[str, Any]:
+    return {"needs_search": needs_search(case.input)}
+
+
 def _run_memory_filter(case: Case) -> dict[str, Any]:
     reason = skip_reason(case.input)
     if reason is not None:
@@ -160,6 +165,7 @@ SUITES: dict[str, Callable[[Case], dict[str, Any]]] = {
     "prefilter": _run_prefilter,
     "model_output": _run_model_output,
     "pause": _run_pause,
+    "web_search_prefilter": _run_web_search_prefilter,
     "memory_filter": _run_memory_filter,
     "remember_trigger": _run_remember_trigger,
 }
