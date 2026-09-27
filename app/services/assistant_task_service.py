@@ -282,3 +282,27 @@ class AssistantTaskService:
 
     def drop(self, owner_id: int, task_id: int) -> bool:
         return self._apply(owner_id, task_id, {"status": "dropped", "next_check_at": None})
+
+    def reopen(self, owner_id: int, task_id: int) -> bool:
+        """Undo a done or dropped task (a stray tap, or "верни статус как нужно выполнить").
+
+        Back to "open" with the original due time (so an overdue one is due again right away,
+        matching how a freshly created overdue task behaves); attempts, the give-up mark and any
+        lease are cleared, same as every other transition.
+        """
+
+        task = self.get(owner_id, task_id)
+        if task is None or task.status not in ("done", "dropped"):
+            return False
+        changed = self.repository.update_where(
+            task_id,
+            {"status": task.status, "owner_id": owner_id},
+            {
+                "status": "open",
+                "next_check_at": task.due_at,
+                "completed_at": None,
+                **_RESET,
+            },
+            now=self.clock.now(),
+        )
+        return changed == 1

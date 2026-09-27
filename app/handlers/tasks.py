@@ -81,6 +81,12 @@ def _task_buttons(lang: str, task: AssistantTask) -> InlineKeyboardMarkup:
     )
 
 
+def _undo_button(lang: str, task_id: int) -> InlineKeyboardMarkup:
+    """One tap to reverse a stray "done"/"drop" tap, right on the confirmation message."""
+
+    return InlineKeyboardMarkup([[_button(lang, "task_btn_undo", f"task:undo:{task_id}")]])
+
+
 def render_view(
     capture: AssistantTaskCapture, view: CaptureView, owner_id: int, lang: str
 ) -> tuple[str, InlineKeyboardMarkup | None]:
@@ -180,7 +186,7 @@ async def task_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
         return
 
     task_id, rest = _split_id(arg)
-    if sub not in ("done", "drop", "snooze", "edit") or task_id is None:
+    if sub not in ("done", "drop", "snooze", "edit", "reopen") or task_id is None:
         await message.reply_text(translate("task_usage", lang))
         return
     task = tasks.get(owner_id, task_id)
@@ -191,6 +197,10 @@ async def task_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
     if sub == "done":
         changed = tasks.complete(owner_id, task_id)
         key = "task_done_ok" if changed else "task_already_changed"
+        await message.reply_text(translate(key, lang, id=task_id, title=task.title))
+    elif sub == "reopen":
+        changed = tasks.reopen(owner_id, task_id)
+        key = "task_reopened" if changed else "task_already_changed"
         await message.reply_text(translate(key, lang, id=task_id, title=task.title))
     elif sub == "drop":
         changed = tasks.drop(owner_id, task_id)
@@ -543,7 +553,7 @@ async def task_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> N
     if action in ("ok", "edit", "no", "nodue") and args:
         await _draft_callback(query, capture, owner_id, action, args[0], lang)
         return
-    if action in ("done", "drop", "snooze", "tomorrow") and args and args[0].isdigit():
+    if action in ("done", "drop", "snooze", "tomorrow", "undo") and args and args[0].isdigit():
         task_id = int(args[0])
         await _task_callback(query, tasks, capture, owner_id, action, task_id, args[1:], lang)
         return
@@ -598,12 +608,18 @@ async def _task_callback(
     if task is None:
         await query.answer(translate("task_not_found", lang, id=task_id), show_alert=True)
         return
+    undo_markup = None
     if action == "done":
         changed = tasks.complete(owner_id, task_id)
         text = translate("task_done_ok", lang, id=task_id, title=task.title)
+        undo_markup = _undo_button(lang, task_id)
     elif action == "drop":
         changed = tasks.drop(owner_id, task_id)
         text = translate("task_dropped", lang, id=task_id, title=task.title)
+        undo_markup = _undo_button(lang, task_id)
+    elif action == "undo":
+        changed = tasks.reopen(owner_id, task_id)
+        text = translate("task_reopened", lang, id=task_id, title=task.title)
     elif action == "tomorrow":
         changed = tasks.postpone_to_tomorrow(owner_id, task_id)
         text = translate("task_tomorrow_ok", lang, id=task_id, title=task.title)
@@ -617,4 +633,4 @@ async def _task_callback(
         await query.answer(translate("task_already_changed", lang), show_alert=True)
         return
     await query.answer()
-    await query.edit_message_text(text)
+    await query.edit_message_text(text, reply_markup=undo_markup)

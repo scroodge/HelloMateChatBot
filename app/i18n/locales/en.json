@@ -83,7 +83,7 @@
   "invalid_day_of_month": "Day of month must be between 1 and 31.",
   "on": "on",
   "off": "off",
-  "task_help": "📌 Tasks and reminders (owner only)\n\n/task add <when and what> — create, e.g. /task add tomorrow at 6pm call mom\n/tasks — open tasks; /tasks today, /tasks overdue, /tasks all\n/task done <id> — mark done\n/task snooze <id> [minutes, 30m, 2h, 1d] — postpone (default 1 hour)\n/task edit <id> <when> — change the due time\n/task drop <id> — delete\n/cancel — cancel the current question\n\nBefore creating anything I show how I read the time and wait for your confirmation.",
+  "task_help": "📌 Tasks and reminders (owner only)\n\n/task add <when and what> — create, e.g. /task add tomorrow at 6pm call mom\n/tasks — open tasks; /tasks today, /tasks overdue, /tasks all\n/task done <id> — mark done\n/task snooze <id> [minutes, 30m, 2h, 1d] — postpone (default 1 hour)\n/task edit <id> <when> — change the due time\n/task drop <id> — delete\n/task reopen <id> — bring a done or deleted task back to open\n/cancel — cancel the current question\n\nBefore creating anything I show how I read the time and wait for your confirmation.",
   "task_draft": "Create this task?\n📌 {title}\n🕐 {when}",
   "task_draft_rolled": "Create this task?\n📌 {title}\n🕐 {when}\n(that time has already passed today, so I set it for tomorrow)",
   "task_draft_untimed": "Create this task without a due time?\n📌 {title}",
@@ -217,5 +217,7 @@
   "history_search_line": "#{id} {when}: {text}",
   "history_search_hint": "More context: /history expand <number>.",
   "history_expand_missing": "There is no such message in this profile.",
-  "history_expand_title": "Around message #{id}:"
+  "history_expand_title": "Around message #{id}:",
+  "task_reopened": "↩️ Reopened #{id} \"{title}\"",
+  "task_btn_undo": "Undo"
 }

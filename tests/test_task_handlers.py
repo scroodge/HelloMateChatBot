@@ -328,6 +328,72 @@ async def test_task_buttons_done_snooze_drop_and_repeat_press(env) -> None:
 
 
 @pytest.mark.asyncio
+async def test_the_done_confirmation_offers_an_undo_button_that_reopens_the_task(env) -> None:
+    context, tasks, _, _ = env
+    task_id = await add_task(context)
+
+    done = make_callback(OWNER, f"task:done:{task_id}")
+    await callback_router(done, context)
+    (undo_data,) = callback_data(
+        done.callback_query.edit_message_text.await_args.kwargs["reply_markup"]
+    )
+    assert undo_data == f"task:undo:{task_id}"
+
+    undo = make_callback(OWNER, undo_data)
+    await callback_router(undo, context)
+    assert tasks.get(OWNER, task_id).status == "open"
+    assert undo.callback_query.edit_message_text.await_args.kwargs.get("reply_markup") is None
+
+    again = make_callback(OWNER, undo_data)
+    await callback_router(again, context)
+    assert again.callback_query.answer.await_args.kwargs.get("show_alert") is True
+
+
+@pytest.mark.asyncio
+async def test_the_drop_confirmation_also_offers_undo(env) -> None:
+    context, tasks, _, _ = env
+    task_id = await add_task(context)
+    drop = make_callback(OWNER, f"task:drop:{task_id}")
+    await callback_router(drop, context)
+    (undo_data,) = callback_data(
+        drop.callback_query.edit_message_text.await_args.kwargs["reply_markup"]
+    )
+    await callback_router(make_callback(OWNER, undo_data), context)
+    assert tasks.get(OWNER, task_id).status == "open"
+
+
+@pytest.mark.asyncio
+async def test_another_admin_cannot_undo_someone_elses_task(env) -> None:
+    context, tasks, _, _ = env
+    task_id = await add_task(context)
+    await callback_router(make_callback(OWNER, f"task:done:{task_id}"), context)
+    press = make_callback(SECOND_ADMIN, f"task:undo:{task_id}")
+    await callback_router(press, context)
+    assert press.callback_query.answer.await_args.kwargs.get("show_alert") is True
+    assert tasks.get(OWNER, task_id).status == "done"
+
+
+@pytest.mark.asyncio
+async def test_task_reopen_command_undoes_done_or_drop(env) -> None:
+    context, tasks, _, _ = env
+    task_id = await add_task(context)
+    tasks.complete(OWNER, task_id)
+
+    update = make_update(OWNER, f"/task reopen {task_id}")
+    await task_handlers.task_command(update, context)
+    assert "Возвращено в работу" in reply_of(update)[0]
+    assert tasks.get(OWNER, task_id).status == "open"
+
+    again = make_update(OWNER, f"/task reopen {task_id}")
+    await task_handlers.task_command(again, context)
+    assert reply_of(again)[0] == "Уже изменено."
+
+    missing = make_update(OWNER, "/task reopen 999999")
+    await task_handlers.task_command(missing, context)
+    assert "не найдена" in reply_of(missing)[0]
+
+
+@pytest.mark.asyncio
 async def test_a_callback_from_another_admin_cannot_change_someone_elses_task(env) -> None:
     context, tasks, capture, _ = env
     task_id = await add_task(context)

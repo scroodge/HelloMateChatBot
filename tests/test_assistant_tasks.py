@@ -173,7 +173,60 @@ def test_drop_closes_the_task_and_blocks_further_changes(env) -> None:
     assert dropped.status == "dropped" and dropped.next_check_at is None
     assert service.complete(OWNER, task.id) is False
     assert service.snooze(OWNER, task.id, 10) is False
-    assert service.update(OWNER, task.id, title="x") is False  # reopening is unsupported
+    assert service.update(OWNER, task.id, title="x") is False  # update() cannot reopen a task
+
+
+# -- reopen ------------------------------------------------------------------------------
+
+
+def test_reopen_undoes_a_completed_task(env) -> None:
+    service, clock, _, db = env
+    task = service.create(OWNER, "Позвонить маме", utc(2026, 6, 2, 9, 0), False, None, "command")
+    db.assistant_tasks.update_where(
+        task.id, {}, {"attempts": 2, "failure_count": 1}, now=clock.now()
+    )
+    clock.set(utc(2026, 6, 2, 9, 5))
+    assert service.complete(OWNER, task.id) is True
+
+    clock.set(utc(2026, 6, 2, 9, 10))
+    assert service.reopen(OWNER, task.id) is True
+    reopened = service.get(OWNER, task.id)
+    assert reopened.status == "open"
+    assert reopened.due_at == reopened.next_check_at == utc(2026, 6, 2, 9, 0)  # due again now
+    assert reopened.completed_at is None
+    assert (reopened.attempts, reopened.failure_count) == (0, 0)
+
+
+def test_reopen_undoes_a_dropped_task(env) -> None:
+    service, *_ = env
+    task = service.create(OWNER, "Не нужно", utc(2026, 6, 2, 9, 0), False, None, "command")
+    assert service.drop(OWNER, task.id) is True
+    assert service.reopen(OWNER, task.id) is True
+    reopened = service.get(OWNER, task.id)
+    assert reopened.status == "open" and reopened.next_check_at == utc(2026, 6, 2, 9, 0)
+
+
+def test_reopen_of_an_untimed_task_stays_untimed(env) -> None:
+    service, *_ = env
+    task = service.create(OWNER, "Прочитать книгу", None, False, None, "command")
+    service.complete(OWNER, task.id)
+    assert service.reopen(OWNER, task.id) is True
+    assert service.get(OWNER, task.id).next_check_at is None
+
+
+def test_reopen_refuses_an_already_open_or_missing_task(env) -> None:
+    service, *_ = env
+    task = service.create(OWNER, "Открытая", utc(2026, 6, 2, 9, 0), False, None, "command")
+    assert service.reopen(OWNER, task.id) is False
+    assert service.reopen(OWNER, 999999) is False
+
+
+def test_reopen_respects_owner_isolation(env) -> None:
+    service, *_ = env
+    task = service.create(OWNER, "Моя", utc(2026, 6, 2, 9, 0), False, None, "command")
+    service.drop(OWNER, task.id)
+    assert service.reopen(OTHER, task.id) is False
+    assert service.get(OWNER, task.id).status == "dropped"
 
 
 # -- edit ------------------------------------------------------------------------------

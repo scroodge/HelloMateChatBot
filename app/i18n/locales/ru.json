@@ -83,7 +83,7 @@
   "invalid_day_of_month": "День месяца должен быть от 1 до 31.",
   "on": "вкл",
   "off": "выкл",
-  "task_help": "📌 Задачи и напоминания (только для владельца)\n\n/task add <когда и что> — создать, например: /task add завтра в 18:00 позвонить маме\n/tasks — открытые задачи; /tasks today, /tasks overdue, /tasks all\n/task done <id> — выполнено\n/task snooze <id> [минуты, 30m, 2h, 1d] — отложить (по умолчанию 1 час)\n/task edit <id> <когда> — изменить срок\n/task drop <id> — удалить\n/cancel — отменить текущее уточнение\n\nПеред созданием я всегда показываю, как понял время, и жду подтверждения.",
+  "task_help": "📌 Задачи и напоминания (только для владельца)\n\n/task add <когда и что> — создать, например: /task add завтра в 18:00 позвонить маме\n/tasks — открытые задачи; /tasks today, /tasks overdue, /tasks all\n/task done <id> — выполнено\n/task snooze <id> [минуты, 30m, 2h, 1d] — отложить (по умолчанию 1 час)\n/task edit <id> <когда> — изменить срок\n/task drop <id> — удалить\n/task reopen <id> — вернуть выполненную или удалённую задачу в работу\n/cancel — отменить текущее уточнение\n\nПеред созданием я всегда показываю, как понял время, и жду подтверждения.",
   "task_draft": "Создать задачу?\n📌 {title}\n🕐 {when}",
   "task_draft_rolled": "Создать задачу?\n📌 {title}\n🕐 {when}\n(это время сегодня уже прошло, поставил на завтра)",
   "task_draft_untimed": "Создать задачу без срока?\n📌 {title}",
@@ -217,5 +217,7 @@
   "history_search_line": "#{id} {when}: {text}",
   "history_search_hint": "Подробнее: /history expand <номер>.",
   "history_expand_missing": "Такого сообщения в этом профиле нет.",
-  "history_expand_title": "Вокруг сообщения #{id}:"
+  "history_expand_title": "Вокруг сообщения #{id}:",
+  "task_reopened": "↩️ Возвращено в работу: #{id} «{title}»",
+  "task_btn_undo": "Вернуть"
 }

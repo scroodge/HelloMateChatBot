@@ -132,6 +132,11 @@ def test_the_rules_forbid_promising_reminders() -> None:
     assert "напомни" in CAPABILITY_RULES and "/task add" in CAPABILITY_RULES
 
 
+def test_the_rules_point_to_task_reopen_for_an_undo() -> None:
+    assert "/task reopen" in CAPABILITY_RULES
+    assert "You cannot do it for them" in CAPABILITY_RULES
+
+
 def test_time_uses_the_owners_zone() -> None:
     utc = AssistantContextCompiler().compile(persona=PERSONA, now=NOW, zone=ZoneInfo("UTC"))
     assert "14:00 (Europe/Minsk)" in context_text(compile_())

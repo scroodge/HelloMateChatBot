@@ -43,6 +43,9 @@ CAPABILITY_RULES = (
     '- If the owner wants a reminder, tell them to write it like "напомни завтра в 9 позвонить '
     'маме" or use /task add. Never say you will remind them, and never claim an action you did '
     "not perform.\n"
+    "- If the owner marked a task done or deleted it by mistake and wants it back, tell them to "
+    "write /task reopen <id> (or tap the Undo button under that confirmation). You cannot do it "
+    "for them.\n"
     "- Use the facts below when they are relevant; do not invent facts about the owner."
 )
 
