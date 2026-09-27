@@ -216,6 +216,10 @@ def test_the_running_application_wires_history_search(base_env) -> None:  # noqa
     history = application.bot_data["assistant_history_service"]
     assert isinstance(history, AssistantHistoryService)
     assert application.bot_data["assistant_service"].history is history
+    # Shares contact recall's tuned threshold (same embedding model): a lower floor let clearly
+    # unrelated messages through in practice (owner report, 2026-09-27).
+    assert history.min_score == config.recall_min_score == 0.5
+    assert history.top_k == config.recall_top_k
 
 
 @pytest.mark.asyncio

@@ -26,7 +26,10 @@ from app.services.memory_service import MemoryService
 logger = logging.getLogger(__name__)
 
 DEFAULT_TOP_K = 5
-DEFAULT_MIN_SCORE = 0.3
+# Matches RECALL_MIN_SCORE's documented default (.env.example): the same embedding model backs
+# both searches, and a lower floor here let clearly unrelated messages through in practice
+# (owner report, 2026-09-27: "расскажи анекдот" and similar noise next to a real match).
+DEFAULT_MIN_SCORE = 0.5
 DEFAULT_MIN_CHARS = 8
 DEFAULT_BACKFILL_BATCH = 200
 DEFAULT_CONTEXT_RADIUS = 2

@@ -257,6 +257,8 @@ def build_application(config: Config, database: Database, processing_status_serv
     assistant_history_service = AssistantHistoryService(
         memory_service=memory_service,
         embedding_service=embedding_service,
+        top_k=config.recall_top_k,
+        min_score=config.recall_min_score,
     )
     assistant_service.attach_history(assistant_history_service)
     recall_service = RecallService(
