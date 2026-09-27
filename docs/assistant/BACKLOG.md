@@ -69,6 +69,7 @@ Statuses: `todo` · `in-progress` · `blocked` · `done` · `dropped`.
 | WI-3.8 | Commitment proposals from owner-authored messages + derived signals (off by default) | P3 | todo | WI-3.5 | — | 2026-09-26 | Bridge between pillars; contact text never creates tasks directly |
 | WI-3.9 | Voice input for the assistant (dictate tasks) | P3 | blocked | WI-3.3, WI-0.1a | — | 2026-09-26 | Deferred by the owner 2026-09-26: no in-bot transcription model for now (Telegram-side voice-to-text is used); out of M1. Revisit only if that changes; routing must then precede `record_user_message` in `voice.py` |
 | WI-3.10 | Export, full delete and retention of assistant data | P3 | todo | WI-3.4 | — | 2026-09-26 | Action-log pruning included |
+| WI-3.16 | Web search grounding for the assistant (owner-asked lookup, weather-style, not a tool call) | P3 | todo | WI-1.2 | — | 2026-09-27 | ADR 0006 accepted 2026-09-27: self-hosted SearXNG, shipping now (not folded into WI-4.3). HelloMate is an HTTP client to a `SEARXNG_BASE_URL` the owner runs and maintains themselves (not provisioned by this repo, same split as the local Ollama server). Distinct from WI-4.3: this is a direct lookup for the owner's own question, answered the same turn, no Consent Gate involved. Not started. |
 | WI-3.11 | Backoff on ignored notifications, auto-pause, `/pause` `/resume` | P3 | done | WI-3.5 | — | 2026-09-26 | `AssistantPauseService` (`parse_pause`, pause/resume/reset, `register_followup`, auto-pause with one notice), `/pause <N>m|h|d|until HH:MM` (max 30 days; a past time means tomorrow), `/resume` (lifts both pauses, answers with the overdue list), executor hook `on_followup_sent` (once per message, so a digest counts once). Any task command, button, trigger phrase or list question resets the streak; the blocked flag is cleared by any owner update (WI-3.5). Extra: exact questions such as 'какие у меня задачи?', 'мои задачи', 'what are my tasks' (+ 'на сегодня') answer from the database instead of reaching the contact pipeline
 | WI-3.12 | Task run history (recurring series, statistics) | P3 | todo | WI-3.1, WI-3.4 | — | 2026-09-26 | `assistant_task_runs` |
 | WI-3.13 | Unify greetings, mood and notes with the assistant | P3 | todo | WI-0.1b | — | 2026-09-26 | Scope decided by the WI-0.1b gap table |
@@ -80,7 +81,7 @@ Statuses: `todo` · `in-progress` · `blocked` · `done` · `dropped`.
 | WI-2.6 | Vectorized, off-loop similarity search (numpy or cached matrix) | P2 | todo | — | — | 2026-09-26 | Measured: 0.12 s/1k vectors pure Python; largest contact ~3k vectors, blocks event loop |
 | WI-4.1 | Tool registry | P4 | todo | WI-3.4 | — | 2026-09-26 | Spec after M1 use |
 | WI-4.2 | Consent Gate | P4 | todo | WI-4.1 | — | 2026-09-26 | BORROWED S8 |
-| WI-4.3 | Read-only tools (search, fetch, notes) | P4 | todo | WI-4.2 | — | 2026-09-26 | |
+| WI-4.3 | Read-only tools (search, fetch, notes) | P4 | todo | WI-4.2 | — | 2026-09-26 | The backend research in ADR 0006 (done for WI-3.16) applies here too if that lighter item ships first and this later wraps the same backend behind the Consent Gate. |
 | WI-5.1 | MCP bridge | P5 | todo | WI-4.2 | — | 2026-09-26 | |
 | WI-5.2 | Autonomy levels 1–2 (LLM Decider) | P5 | todo | WI-3.5, WI-4.2 | — | 2026-09-26 | Offline eval from action log first |
 

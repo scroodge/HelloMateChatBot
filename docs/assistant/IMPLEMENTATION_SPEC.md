@@ -314,6 +314,22 @@ Table `assistant_directives`, service, `/assistant directive add|list|del`, Mini
 Active directives compiled into context (WI-1.2); goals/standing instructions listed in
 the heartbeat context for later deciders. Acceptance: limits enforced; isolation per profile.
 
+### WI-3.16 Web search grounding for the assistant (owner-asked lookup)
+Not a tool call and not part of the Phase 4 Consent Gate (WI-4.1/4.2/4.3): a direct lookup for a
+question the owner asked this turn, the same shape as `weather_service.py` for contacts. Backend
+options, current pricing/limits and the decision are in
+[ADR 0006](../adr/0006-web-search-grounding.md), accepted 2026-09-27: a self-hosted SearXNG
+instance the owner runs themselves; HelloMate is only an HTTP client to its `SEARXNG_BASE_URL`.
+A `WebSearchService`
+behind one interface (`search(query) -> list[SearchResult(title, url, snippet)]`) so the backend is
+a config choice; a cheap keyword pre-filter (`needs_search`, the `is_weather_query` pattern) so
+ordinary chat never triggers a network call; one new context block in `assistant_context.py` with
+an explicit "cite the URL, never imply you searched when you did not" rule alongside
+`CAPABILITY_RULES`; the reply must show the source URL(s).
+Acceptance: the pre-filter's yes/no decisions are covered by the assistant eval gate (no network
+needed); a synthetic-backend test proves the citation rule and the "never search silently" rule;
+isolation per owner (no query or result crosses to another owner or a contact).
+
 ### WI-3.8 Commitment proposals and contact-derived signals (off by default)
 The bridge between the pillars (ARCHITECTURE §7). A contact-side service extracts promises
 from **owner-authored** messages only (`authored_by="owner"`) and creates a proposal for
