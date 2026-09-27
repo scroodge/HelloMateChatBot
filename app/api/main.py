@@ -15,6 +15,7 @@ from app.api.routes import create_router
 from app.config import Config
 from app.database.db import Database
 from app.services.assistant_pause_service import AssistantPauseService
+from app.services.assistant_reembed_service import AssistantReembedService
 from app.services.assistant_settings import AssistantSettings
 from app.services.assistant_task_service import AssistantTaskService
 from app.services.background_worker import BackgroundWorker
@@ -84,6 +85,12 @@ def create_api_app(config: Config, database: Database, processing_status_service
         embedding_service,
         chunk_size=config.rag_chunk_size,
         top_k=config.rag_top_k,
+    )
+    reembed_service = AssistantReembedService(
+        memory_repository=memory_service.repository,
+        assistant_memories_repository=database.assistant_memories,
+        embedding_service=embedding_service,
+        background_jobs=database.background_jobs,
     )
     fact_categories_service = FactCategoriesService(database.fact_categories)
     facts_service = ContactFactsService(
@@ -159,6 +166,7 @@ def create_api_app(config: Config, database: Database, processing_status_service
                 str(payload["candidate_id"])
             ),
             "shadow_review": lambda payload: shadow_review_service.run(int(payload["review_id"])),
+            "reembed_index": reembed_service.process_batch,
         },
     )
 

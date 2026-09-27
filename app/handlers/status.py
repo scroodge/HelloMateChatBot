@@ -15,6 +15,7 @@ from app.auth.admin import require_admin
 from app.handlers.helpers import get_language, is_business_update
 from app.i18n import translate
 from app.services.assistant_diagnostics import AssistantDiagnostics
+from app.services.assistant_reembed_service import AssistantReembedService
 
 logger = logging.getLogger(__name__)
 
@@ -66,6 +67,9 @@ async def repair_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
         return
     lang = get_language(update, context)
     message = update.effective_message
+    if context.args and context.args[0].lower() == "reembed":
+        await _repair_reembed(update, context)
+        return
     service = _diagnostics(context)
     if service is None:
         await message.reply_text(translate("task_not_configured", lang))
@@ -81,3 +85,28 @@ async def repair_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
         detail = translate(f"assistant.status.detail.{action.key}", lang, **action.params)
         lines.append(f"{_ICONS[action.level]} {detail}")
     await message.reply_text("\n".join(lines))
+
+
+async def _repair_reembed(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """``/repair reembed``: enqueue durable jobs that re-embed recall and memory vectors.
+
+    Cheap and instant: it only enqueues (idempotently, by model + starting point); the actual
+    embedding calls run later in the API/worker process, batch by batch.
+    """
+
+    lang = get_language(update, context)
+    message = update.effective_message
+    diagnostics = _diagnostics(context)
+    reembed = context.bot_data.get("assistant_reembed_service")
+    if diagnostics is None or not isinstance(reembed, AssistantReembedService):
+        await message.reply_text(translate("task_not_configured", lang))
+        return
+    try:
+        reembed.start(diagnostics.embedding_model)
+    except Exception:
+        logger.exception("Could not enqueue the re-embed sweep")
+        await message.reply_text(translate("assistant.status.failed", lang))
+        return
+    await message.reply_text(
+        translate("assistant.status.reembed_started", lang, model=diagnostics.embedding_model)
+    )

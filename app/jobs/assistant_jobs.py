@@ -14,10 +14,12 @@ from telegram.ext import Application, ContextTypes
 
 from app.services.assistant_actions import Button
 from app.services.assistant_heartbeat_service import AssistantHeartbeatService
+from app.services.assistant_retention_service import AssistantRetentionService
 
 logger = logging.getLogger(__name__)
 
 HEARTBEAT_INTERVAL_SECONDS = 60
+RETENTION_INTERVAL_SECONDS = 24 * 60 * 60
 
 
 class TelegramNotifier:
@@ -51,8 +53,21 @@ async def assistant_heartbeat(context: ContextTypes.DEFAULT_TYPE) -> None:
         logger.exception("Assistant heartbeat tick failed")
 
 
+async def assistant_retention(context: ContextTypes.DEFAULT_TYPE) -> None:
+    """Once a day: prune the action log past its configured age (WI-3.10)."""
+
+    service = context.bot_data.get("assistant_retention_service")
+    if not isinstance(service, AssistantRetentionService):
+        logger.error("Assistant retention service is not configured")
+        return
+    try:
+        service.prune()
+    except Exception:
+        logger.exception("Assistant retention run failed")
+
+
 def register_assistant_jobs(application: Application) -> None:
-    """Register the 60-second heartbeat, guarded like the greeting job."""
+    """Register the 60-second heartbeat and the daily retention prune."""
 
     if application.job_queue is None:
         logger.warning("Job queue is unavailable; assistant reminders are disabled")
@@ -63,4 +78,11 @@ def register_assistant_jobs(application: Application) -> None:
         first=10,
         name="assistant_heartbeat",
         job_kwargs={"max_instances": 1, "coalesce": True, "misfire_grace_time": 30},
+    )
+    application.job_queue.run_repeating(
+        assistant_retention,
+        interval=RETENTION_INTERVAL_SECONDS,
+        first=60,
+        name="assistant_retention",
+        job_kwargs={"max_instances": 1, "coalesce": True, "misfire_grace_time": 300},
     )

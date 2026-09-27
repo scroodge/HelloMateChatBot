@@ -134,6 +134,9 @@ def test_the_assistant_only_wrapper_methods_refuse_a_contact_id(db) -> None:
         memory.list_assistant_messages_by_ids(CONTACT, {message.id})
     with pytest.raises(AssistantScopeError):
         memory.list_assistant_messages_around(CONTACT, message.id, before=1, after=1)
+    with pytest.raises(AssistantScopeError):
+        memory.clear_assistant_history(CONTACT)
+    assert memory.recent_messages(CONTACT) != []  # the guard fired before anything was touched
 
 
 def test_the_assistant_only_wrapper_methods_work_for_an_assistant_key(db) -> None:
@@ -144,6 +147,8 @@ def test_the_assistant_only_wrapper_methods_work_for_an_assistant_key(db) -> Non
     assert memory.get_assistant_recall_watermark(KEY) == message.id
     assert memory.list_assistant_embeddings(KEY) == [(message.id, b"\x00" * 16)]
     assert [m.id for m in memory.list_assistant_messages_by_ids(KEY, {message.id})] == [message.id]
+    memory.clear_assistant_history(KEY)
+    assert memory.recent_messages(KEY) == [] and memory.list_assistant_embeddings(KEY) == []
 
 
 # -- statistics count contacts only ------------------------------------------------------

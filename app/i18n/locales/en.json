@@ -146,6 +146,7 @@
   "task_extract_unclear": "This looks like a task, but I could not read it. To create a reminder, write \"remind me tomorrow at 9 …\" or /task add …",
   "assistant.status.title": "🩺 Status",
   "assistant.status.repair_title": "🔧 Repair",
+  "assistant.status.reembed_started": "🔄 Re-embedding started under model \"{model}\". It runs in batches in the background; running /repair reembed again for the same model won't duplicate anything.",
   "assistant.status.failed": "Could not build the report; see the bot log.",
   "assistant.status.label.db": "Database",
   "assistant.status.label.schema": "Database schema",

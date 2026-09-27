@@ -305,3 +305,8 @@ class AssistantMemoryService:
         """Delete for real: the owner asked for it to go, so the text and vector are removed."""
 
         return bool(self.repository.delete(owner_id, memory_id))
+
+    def forget_all(self, owner_id: int) -> int:
+        """Every memory of this owner, active or retired (WI-3.10 wipe)."""
+
+        return self.repository.delete_all_for_owner(owner_id)

@@ -752,17 +752,31 @@ def test_rule_decider_wording_by_attempt(env, attempts, max_attempts, kind) -> N
 # -- job wiring and locales --------------------------------------------------------------
 
 
+def _registered_call(application, func):
+    for call in application.job_queue.run_repeating.call_args_list:
+        if call.args == (func,):
+            return call
+    raise AssertionError(f"{func} was never registered")
+
+
 def test_the_heartbeat_is_registered_every_60_seconds_with_explicit_job_kwargs() -> None:
     application = MagicMock()
     assistant_jobs.register_assistant_jobs(application)
-    call = application.job_queue.run_repeating.call_args
-    assert call.args == (assistant_jobs.assistant_heartbeat,)
+    call = _registered_call(application, assistant_jobs.assistant_heartbeat)
     assert call.kwargs["interval"] == 60 and call.kwargs["first"] == 10
     assert call.kwargs["job_kwargs"] == {
         "max_instances": 1,
         "coalesce": True,
         "misfire_grace_time": 30,
     }
+
+
+def test_the_retention_prune_is_registered_once_a_day() -> None:
+    application = MagicMock()
+    assistant_jobs.register_assistant_jobs(application)
+    call = _registered_call(application, assistant_jobs.assistant_retention)
+    assert call.kwargs["interval"] == 24 * 60 * 60
+    assert call.kwargs["job_kwargs"]["max_instances"] == 1
 
 
 def test_registration_survives_a_missing_job_queue() -> None:

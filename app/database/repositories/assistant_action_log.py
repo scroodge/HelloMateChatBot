@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import TYPE_CHECKING, Any
 
-from sqlalchemy import func, insert, select
+from sqlalchemy import delete, func, insert, select
 
 from app.database.schema import assistant_action_log
 from app.database.util import parse_utc_iso, utc_iso
@@ -54,6 +54,12 @@ class AssistantActionLogRepository:
     def list_for_owner(
         self, owner_id: int, *, limit: int = 50, offset: int = 0
     ) -> list[ActionLogEntry]:
+        raise NotImplementedError
+
+    def delete_for_owner(self, owner_id: int) -> int:
+        raise NotImplementedError
+
+    def delete_older_than(self, cutoff: datetime) -> int:
         raise NotImplementedError
 
 
@@ -131,3 +137,19 @@ class AssistantActionLogRepositoryImpl(AssistantActionLogRepository):
             )
             for row in rows
         ]
+
+    def delete_for_owner(self, owner_id: int) -> int:
+        with self._db.engine.begin() as conn:
+            return conn.execute(
+                delete(assistant_action_log).where(assistant_action_log.c.owner_id == owner_id)
+            ).rowcount
+
+    def delete_older_than(self, cutoff: datetime) -> int:
+        """Prune entries older than ``cutoff``, across every owner (the retention job)."""
+
+        with self._db.engine.begin() as conn:
+            return conn.execute(
+                delete(assistant_action_log).where(
+                    assistant_action_log.c.created_at < utc_iso(cutoff)
+                )
+            ).rowcount

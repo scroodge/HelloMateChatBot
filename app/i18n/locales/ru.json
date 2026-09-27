@@ -146,6 +146,7 @@
   "task_extract_unclear": "Похоже, это задача, но я не смог её разобрать. Чтобы создать напоминание, напиши «напомни завтра в 9 …» или /task add …",
   "assistant.status.title": "🩺 Состояние",
   "assistant.status.repair_title": "🔧 Ремонт",
+  "assistant.status.reembed_started": "🔄 Переиндексация запущена под моделью «{model}». Она идёт пакетами в фоне; повторный /repair reembed для той же модели ничего не задвоит.",
   "assistant.status.failed": "Не удалось собрать отчёт, подробности в логе бота.",
   "assistant.status.label.db": "База данных",
   "assistant.status.label.schema": "Схема базы",

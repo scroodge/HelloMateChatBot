@@ -6,7 +6,7 @@ from collections.abc import Sequence
 from datetime import datetime
 from typing import TYPE_CHECKING
 
-from sqlalchemy import delete, func, insert, select, update
+from sqlalchemy import delete, func, insert, or_, select, update
 
 from app.database.schema import assistant_memories
 from app.database.util import parse_utc_iso, utc_iso
@@ -76,6 +76,23 @@ class AssistantMemoriesRepository:
         raise NotImplementedError
 
     def delete(self, owner_id: int, memory_id: int) -> bool:
+        raise NotImplementedError
+
+    def delete_all_for_owner(self, owner_id: int) -> int:
+        raise NotImplementedError
+
+    def list_stale(self, *, target_model: str, after_id: int, limit: int) -> list[AssistantMemory]:
+        raise NotImplementedError
+
+    def update_embedding(
+        self,
+        owner_id: int,
+        memory_id: int,
+        *,
+        embedding: bytes,
+        embedding_model: str,
+        embedding_dim: int,
+    ) -> bool:
         raise NotImplementedError
 
 
@@ -201,6 +218,56 @@ class AssistantMemoriesRepositoryImpl(AssistantMemoriesRepository):
                 delete(assistant_memories).where(
                     assistant_memories.c.id == memory_id,
                     assistant_memories.c.owner_id == owner_id,
+                )
+            )
+        return result.rowcount > 0
+
+    def delete_all_for_owner(self, owner_id: int) -> int:
+        with self._db.engine.begin() as conn:
+            result = conn.execute(
+                delete(assistant_memories).where(assistant_memories.c.owner_id == owner_id)
+            )
+        return result.rowcount
+
+    def list_stale(self, *, target_model: str, after_id: int, limit: int) -> list[AssistantMemory]:
+        """Active memories not yet embedded under ``target_model`` (WI-2.2 re-embed)."""
+
+        query = (
+            select(assistant_memories)
+            .where(
+                assistant_memories.c.retired_at.is_(None),
+                assistant_memories.c.id > after_id,
+                or_(
+                    assistant_memories.c.embedding_model.is_(None),
+                    assistant_memories.c.embedding_model != target_model,
+                ),
+            )
+            .order_by(assistant_memories.c.id.asc())
+            .limit(limit)
+        )
+        with self._db.engine.connect() as conn:
+            return [_memory(row) for row in conn.execute(query).all()]
+
+    def update_embedding(
+        self,
+        owner_id: int,
+        memory_id: int,
+        *,
+        embedding: bytes,
+        embedding_model: str,
+        embedding_dim: int,
+    ) -> bool:
+        with self._db.engine.begin() as conn:
+            result = conn.execute(
+                update(assistant_memories)
+                .where(
+                    assistant_memories.c.id == memory_id,
+                    assistant_memories.c.owner_id == owner_id,
+                )
+                .values(
+                    embedding=embedding,
+                    embedding_model=embedding_model,
+                    embedding_dim=embedding_dim,
                 )
             )
         return result.rowcount > 0

@@ -270,3 +270,10 @@ class MemoryService:
     ) -> list[ConversationMessage]:
         ensure_assistant_key(key)
         return self.repository.list_messages_around(key, anchor_id, before=before, after=after)
+
+    def clear_assistant_history(self, key: int) -> None:
+        """Every message and every indexed embedding of one profile's thread (WI-3.10 wipe)."""
+
+        ensure_assistant_key(key)
+        self.repository.clear_messages(key)
+        self.repository.clear_embeddings(key)

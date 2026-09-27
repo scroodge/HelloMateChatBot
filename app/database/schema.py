@@ -419,6 +419,10 @@ conversation_message_embeddings = Table(
     Column("user_id", BigInteger, nullable=False),
     Column("embedding", LargeBinary, nullable=False),
     Column("scope", Text, nullable=False, server_default="contact"),
+    # NULL on existing rows (written before WI-2.2): treated as stale by the re-embed job, the
+    # same as a genuine model mismatch, so the first re-embed run also backfills provenance.
+    Column("embedding_model", Text),
+    Column("embedding_dim", Integer),
     Index("idx_message_embeddings_user", "user_id"),
     Index("idx_message_embeddings_scope_user", "scope", "user_id"),
 )
@@ -517,6 +521,22 @@ assistant_memories = Table(
     Column("embedding_dim", Integer),
     Index("idx_assistant_memories_owner_retired", "owner_id", "retired_at"),
     Index("idx_assistant_memories_owner_category", "owner_id", "category"),
+)
+
+# Standing instructions for one assistant profile (WI-3.7). Unlike assistant_memories, scoped to
+# exactly one profile: an "English teacher" persona and a "brainstorm" persona reasonably want
+# different directives. Datetimes use the UTC text format of ``utc_iso``.
+assistant_directives = Table(
+    "assistant_directives",
+    metadata,
+    Column("id", Integer, primary_key=True, autoincrement=True),
+    Column("owner_id", BigInteger, nullable=False),
+    Column("profile_id", Integer, nullable=False),
+    Column("content", Text, nullable=False),
+    Column("priority", Integer, nullable=False, default=0),
+    Column("created_at", Text, nullable=False),
+    Column("updated_at", Text, nullable=False),
+    Index("idx_assistant_directives_owner_profile", "owner_id", "profile_id"),
 )
 
 fact_categories = Table(

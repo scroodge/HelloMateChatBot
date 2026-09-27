@@ -11,7 +11,7 @@ from collections.abc import Mapping
 from datetime import datetime
 from typing import TYPE_CHECKING, Any
 
-from sqlalchemy import insert, or_, select, update
+from sqlalchemy import delete, insert, or_, select, update
 
 from app.database.schema import assistant_tasks
 from app.database.util import parse_utc_iso, utc_iso
@@ -89,6 +89,9 @@ class AssistantTasksRepository:
         raise NotImplementedError
 
     def clear_expired_leases(self, owner_id: int, now: datetime) -> int:
+        raise NotImplementedError
+
+    def delete_all_for_owner(self, owner_id: int) -> int:
         raise NotImplementedError
 
 
@@ -238,4 +241,12 @@ class AssistantTasksRepositoryImpl(AssistantTasksRepository):
                     assistant_tasks.c.lease_until <= utc_iso(now),
                 )
                 .values(lease_until=None, lease_token=None)
+            ).rowcount
+
+    def delete_all_for_owner(self, owner_id: int) -> int:
+        """Every task of this owner, regardless of status (WI-3.10 wipe)."""
+
+        with self._db.engine.begin() as conn:
+            return conn.execute(
+                delete(assistant_tasks).where(assistant_tasks.c.owner_id == owner_id)
             ).rowcount

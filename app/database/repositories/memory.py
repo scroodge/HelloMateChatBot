@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import TYPE_CHECKING, Protocol
 
-from sqlalchemy import and_, delete, func, insert, or_, select
+from sqlalchemy import and_, delete, func, insert, or_, select, update
 
 from app.database.schema import (
     contact_style_profiles,
@@ -47,6 +47,8 @@ class MemoryRepository(Protocol):
     def count_messages(self, user_id: int) -> int: ...
 
     def clear_messages(self, user_id: int) -> None: ...
+
+    def clear_embeddings(self, user_id: int) -> None: ...
 
     def list_messages_asc(
         self, user_id: int, *, offset: int, limit: int
@@ -107,6 +109,14 @@ class MemoryRepository(Protocol):
     def has_contact_message_between(
         self, user_id: int, after: datetime, before: datetime
     ) -> bool: ...
+
+    def list_stale_embeddings(
+        self, *, scope: str, target_model: str, after_id: int, limit: int
+    ) -> list[tuple[int, int, str]]: ...
+
+    def update_embedding(
+        self, message_id: int, *, embedding: bytes, embedding_model: str, embedding_dim: int
+    ) -> None: ...
 
 
 class MemoryRepositoryImpl:
@@ -256,10 +266,67 @@ class MemoryRepositoryImpl:
             ).first()
         return row is not None
 
+    def list_stale_embeddings(
+        self, *, scope: str, target_model: str, after_id: int, limit: int
+    ) -> list[tuple[int, int, str]]:
+        """Embedded messages of this scope not yet under ``target_model`` (WI-2.2 re-embed)."""
+
+        query = (
+            select(
+                conversation_message_embeddings.c.message_id,
+                conversation_message_embeddings.c.user_id,
+                conversation_messages.c.content,
+            )
+            .select_from(
+                conversation_message_embeddings.join(
+                    conversation_messages,
+                    conversation_message_embeddings.c.message_id == conversation_messages.c.id,
+                )
+            )
+            .where(
+                conversation_message_embeddings.c.scope == scope,
+                conversation_message_embeddings.c.message_id > after_id,
+                or_(
+                    conversation_message_embeddings.c.embedding_model.is_(None),
+                    conversation_message_embeddings.c.embedding_model != target_model,
+                ),
+            )
+            .order_by(conversation_message_embeddings.c.message_id.asc())
+            .limit(limit)
+        )
+        with self._db.engine.connect() as connection:
+            rows = connection.execute(query).all()
+        return [(int(row.message_id), int(row.user_id), row.content) for row in rows]
+
+    def update_embedding(
+        self, message_id: int, *, embedding: bytes, embedding_model: str, embedding_dim: int
+    ) -> None:
+        with self._db.engine.begin() as connection:
+            connection.execute(
+                update(conversation_message_embeddings)
+                .where(conversation_message_embeddings.c.message_id == message_id)
+                .values(
+                    embedding=embedding,
+                    embedding_model=embedding_model,
+                    embedding_dim=embedding_dim,
+                )
+            )
+
     def clear_messages(self, user_id: int) -> None:
         with self._db.engine.begin() as connection:
             connection.execute(
                 delete(conversation_messages).where(conversation_messages.c.user_id == user_id)
+            )
+
+    def clear_embeddings(self, user_id: int) -> None:
+        with self._db.engine.begin() as connection:
+            connection.execute(
+                delete(conversation_message_embeddings).where(
+                    conversation_message_embeddings.c.user_id == user_id
+                )
+            )
+            connection.execute(
+                delete(recall_index_meta).where(recall_index_meta.c.user_id == user_id)
             )
 
     def list_messages_asc(

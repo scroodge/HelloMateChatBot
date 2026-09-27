@@ -19,6 +19,7 @@ import re
 from app.database.repositories.assistant import AssistantProfilesRepository
 from app.models.assistant import AssistantProfile
 from app.services.assistant_context import AssistantContextCompiler
+from app.services.assistant_directive_service import AssistantDirectiveService
 from app.services.assistant_history_service import AssistantHistoryService
 from app.services.assistant_memory_service import AssistantMemoryService
 from app.services.assistant_scope import ASSISTANT_KEY_BASE, assistant_key
@@ -69,6 +70,7 @@ class AssistantService:
         self.memory: AssistantMemoryService | None = None
         self.history: AssistantHistoryService | None = None
         self.search: WebSearchService | None = None
+        self.directives: AssistantDirectiveService | None = None
 
     def attach_memory(self, memory: AssistantMemoryService) -> None:
         """Give replies the owner's remembered facts (WI-1.3); needs ``attach_context`` too."""
@@ -84,6 +86,11 @@ class AssistantService:
         """Give replies fresh web facts for a direct lookup (WI-3.16, ADR 0006)."""
 
         self.search = search
+
+    def attach_directives(self, directives: AssistantDirectiveService) -> None:
+        """Compile the active profile's standing instructions into every reply (WI-3.7)."""
+
+        self.directives = directives
 
     def attach_context(
         self,
@@ -206,6 +213,19 @@ class AssistantService:
             logger.exception("Assistant web search failed for owner %s", owner_id)
             return []
 
+    def _directive_lines(self, owner_id: int, profile_id: int) -> list[str]:
+        """This profile's own standing instructions. Never raises."""
+
+        if self.directives is None:
+            return []
+        try:
+            return self.directives.content_lines(
+                self.directives.list_for_profile(owner_id, profile_id)
+            )
+        except Exception:
+            logger.exception("Assistant directives lookup failed for owner %s", owner_id)
+            return []
+
     def _system_messages(
         self,
         owner_id: int,
@@ -213,6 +233,7 @@ class AssistantService:
         history: list[dict[str, str]],
         memories: list[str] | None = None,
         search_results: list[str] | None = None,
+        directives: list[str] | None = None,
     ) -> tuple[list[dict[str, str]], dict[str, str]]:
         """The system messages for one reply, plus the prompt versions to record in the trace."""
 
@@ -227,6 +248,7 @@ class AssistantService:
                 open_tasks=self.task_service.list_tasks(owner_id),
                 memories=memories or (),
                 search_results=search_results or (),
+                directives=directives or (),
                 live_messages=history,
             )
         except Exception:  # never let context assembly break the chat: fall back to the persona
@@ -253,8 +275,9 @@ class AssistantService:
         history = self.memory_service.as_chat_messages(key)
         memories = await self._memory_lines(owner_id, user_message)
         search_results = await self._search_lines(owner_id, user_message)
+        directives = self._directive_lines(owner_id, profile.id)
         system_messages, versions = self._system_messages(
-            owner_id, profile.persona, history, memories, search_results
+            owner_id, profile.persona, history, memories, search_results, directives
         )
         messages = [*system_messages, *history, {"role": "user", "content": user_message}]
         try:

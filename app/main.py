@@ -68,12 +68,16 @@ from app.jobs.assistant_jobs import TelegramNotifier, register_assistant_jobs
 from app.jobs.greeting_jobs import register_greeting_jobs
 from app.services.assistant_actions import ActionExecutor
 from app.services.assistant_context import AssistantContextCompiler
+from app.services.assistant_data_service import AssistantDataService
 from app.services.assistant_diagnostics import AssistantDiagnostics, ProviderInfo
+from app.services.assistant_directive_service import AssistantDirectiveService
 from app.services.assistant_heartbeat_service import AssistantHeartbeatService, RuleDecider
 from app.services.assistant_history_service import AssistantHistoryService
 from app.services.assistant_memory_filter import AssistantMemoryCapture, AssistantMemoryFilter
 from app.services.assistant_memory_service import AssistantMemoryService
 from app.services.assistant_pause_service import AssistantPauseService
+from app.services.assistant_reembed_service import AssistantReembedService
+from app.services.assistant_retention_service import AssistantRetentionService
 from app.services.assistant_service import AssistantService
 from app.services.assistant_settings import AssistantSettings, SystemClock
 from app.services.assistant_task_capture import AssistantTaskCapture, TaskCaptureStore
@@ -264,6 +268,29 @@ def build_application(config: Config, database: Database, processing_status_serv
     assistant_service.attach_history(assistant_history_service)
     assistant_web_search_service = WebSearchService(base_url=config.searxng_base_url)
     assistant_service.attach_search(assistant_web_search_service)
+    assistant_directive_service = AssistantDirectiveService(
+        repository=database.assistant_directives, clock=assistant_clock
+    )
+    assistant_service.attach_directives(assistant_directive_service)
+    assistant_data_service = AssistantDataService(
+        assistant_service=assistant_service,
+        task_service=assistant_task_service,
+        memory_service_assistant=assistant_memory_service,
+        conversation_memory_service=memory_service,
+        directive_service=assistant_directive_service,
+        action_log=database.assistant_action_log,
+    )
+    assistant_retention_service = AssistantRetentionService(
+        action_log=database.assistant_action_log,
+        settings_service=settings_service,
+        clock=assistant_clock,
+    )
+    assistant_reembed_service = AssistantReembedService(
+        memory_repository=memory_service.repository,
+        assistant_memories_repository=database.assistant_memories,
+        embedding_service=embedding_service,
+        background_jobs=database.background_jobs,
+    )
     recall_service = RecallService(
         memory_service=memory_service,
         embedding_service=embedding_service,
@@ -350,6 +377,10 @@ def build_application(config: Config, database: Database, processing_status_serv
     application.bot_data["assistant_memory_capture"] = assistant_memory_capture
     application.bot_data["assistant_history_service"] = assistant_history_service
     application.bot_data["assistant_web_search_service"] = assistant_web_search_service
+    application.bot_data["assistant_directive_service"] = assistant_directive_service
+    application.bot_data["assistant_data_service"] = assistant_data_service
+    application.bot_data["assistant_retention_service"] = assistant_retention_service
+    application.bot_data["assistant_reembed_service"] = assistant_reembed_service
     application.bot_data["assistant_task_capture"] = assistant_task_capture
     application.bot_data["assistant_heartbeat_service"] = assistant_heartbeat_service
     application.bot_data["assistant_pause_service"] = assistant_pause_service
@@ -371,7 +402,7 @@ def build_application(config: Config, database: Database, processing_status_serv
         settings=assistant_settings,
         settings_service=settings_service,
         capture=assistant_task_capture,
-        expected_jobs=("assistant_heartbeat",),
+        expected_jobs=("assistant_heartbeat", "assistant_retention"),
         job_queue=lambda: application.job_queue,
         register_jobs=lambda: register_assistant_jobs(application),
         clock=assistant_clock,

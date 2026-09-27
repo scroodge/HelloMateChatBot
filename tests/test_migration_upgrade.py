@@ -27,6 +27,7 @@ from sqlalchemy import (
 from alembic import command
 from app.database.schema import (
     assistant_action_log,
+    assistant_directives,
     assistant_memories,
     assistant_profiles,
     assistant_tasks,
@@ -74,13 +75,14 @@ def upgrade_from(
     command.upgrade(cfg, "head")
 
 
-# conversation_messages/conversation_message_embeddings.scope arrives in dd0011223344, after every
-# revision the tests below stamp; create_all() always builds it, so each must roll it back first.
+# conversation_messages/conversation_message_embeddings.scope arrives in dd0011223344 and
+# .embedding_model/.embedding_dim in ff2233445566, both after every revision the tests below
+# stamp; create_all() always builds today's full schema, so each must roll all of it back first.
 _SCOPE_ROLLBACK = {
     "drop_indexes": ("idx_conversation_messages_scope_user", "idx_message_embeddings_scope_user"),
     "drop_columns": {
         "conversation_messages": ("scope",),
-        "conversation_message_embeddings": ("scope",),
+        "conversation_message_embeddings": ("scope", "embedding_model", "embedding_dim"),
     },
 }
 
@@ -101,7 +103,7 @@ def test_assistant_tasks_migration_keeps_existing_rows(tmp_path: Path) -> None:
     upgrade_from(
         url,
         "99aabbccdde0",
-        ["assistant_tasks", "assistant_action_log", "assistant_memories"],
+        ["assistant_tasks", "assistant_action_log", "assistant_memories", "assistant_directives"],
         seed,
         **_SCOPE_ROLLBACK,
     )
@@ -153,7 +155,11 @@ def test_action_log_migration_keeps_existing_tasks(tmp_path: Path) -> None:
         )
 
     upgrade_from(
-        url, "aabbccddeef1", ["assistant_action_log", "assistant_memories"], seed, **_SCOPE_ROLLBACK
+        url,
+        "aabbccddeef1",
+        ["assistant_action_log", "assistant_memories", "assistant_directives"],
+        seed,
+        **_SCOPE_ROLLBACK,
     )
 
     engine = create_engine(url)
@@ -186,7 +192,9 @@ def test_assistant_memories_migration_keeps_existing_rows(tmp_path: Path) -> Non
             )
         )
 
-    upgrade_from(url, "bbccddeeff02", ["assistant_memories"], seed, **_SCOPE_ROLLBACK)
+    upgrade_from(
+        url, "bbccddeeff02", ["assistant_memories", "assistant_directives"], seed, **_SCOPE_ROLLBACK
+    )
 
     engine = create_engine(url)
     inspector = inspect(engine)
@@ -241,6 +249,9 @@ def test_conversation_scope_migration_backfills_from_the_sign_of_user_id(tmp_pat
     )
     old_meta.create_all(engine)
     metadata.create_all(engine)  # everything else, at the shape of ccddeeff0003 (unaffected)
+    with engine.begin() as conn:
+        # assistant_directives arrives in a later revision (ee11223344ff) than this test targets.
+        conn.exec_driver_sql("DROP TABLE assistant_directives")
 
     contact_id, assistant_id = 555000001, -(10_000_000_000_000 + 7)
     with engine.begin() as conn:
@@ -316,4 +327,98 @@ def test_conversation_scope_migration_backfills_from_the_sign_of_user_id(tmp_pat
             ).scalar_one()
             == "привет"
         )
+    engine.dispose()
+
+
+def test_assistant_directives_migration_keeps_existing_rows(tmp_path: Path) -> None:
+    """The directives revision, applied on top of a database that already has a task."""
+
+    url = f"sqlite:///{tmp_path / 'upgrade_directives.db'}"
+
+    def seed(conn) -> None:
+        conn.execute(
+            insert(assistant_tasks).values(
+                owner_id=100000001,
+                title="существующая задача",
+                status="open",
+                attempts=0,
+                failure_count=0,
+                source="command",
+                created_at="2026-06-01T12:00:00+00:00",
+                updated_at="2026-06-01T12:00:00+00:00",
+            )
+        )
+
+    upgrade_from(
+        url,
+        "dd0011223344",
+        ["assistant_directives"],
+        seed,
+        drop_columns={"conversation_message_embeddings": ("embedding_model", "embedding_dim")},
+    )
+
+    engine = create_engine(url)
+    inspector = inspect(engine)
+    columns = {c["name"] for c in inspector.get_columns("assistant_directives")}
+    assert columns == {c.name for c in assistant_directives.columns}
+    indexes = {i["name"] for i in inspector.get_indexes("assistant_directives")}
+    assert "idx_assistant_directives_owner_profile" in indexes
+    with engine.connect() as conn:
+        assert conn.execute(select(assistant_tasks.c.title)).scalar_one() == "существующая задача"
+        conn.execute(
+            insert(assistant_directives).values(
+                owner_id=10_000_000_000_001,
+                profile_id=7,
+                content="Отвечай кратко",
+                priority=0,
+                created_at="2026-09-27T12:00:00+00:00",
+                updated_at="2026-09-27T12:00:00+00:00",
+            )
+        )
+    engine.dispose()
+
+
+def test_embedding_provenance_migration_keeps_existing_vectors(tmp_path: Path) -> None:
+    """The provenance revision: old vectors keep working, NULL until re-embedded."""
+
+    url = f"sqlite:///{tmp_path / 'upgrade_provenance.db'}"
+
+    def seed(conn) -> None:
+        conn.execute(
+            insert(conversation_messages).values(
+                id=1,
+                user_id=555000001,
+                role="user",
+                content="привет",
+                created_at="2026-06-01T12:00:00+00:00",
+                scope="contact",
+            )
+        )
+        conn.execute(
+            insert(conversation_message_embeddings).values(
+                message_id=1, user_id=555000001, embedding=b"\x00" * 8, scope="contact"
+            )
+        )
+
+    upgrade_from(
+        url,
+        "ee11223344ff",
+        ["assistant_directives"],
+        seed,
+        drop_columns={"conversation_message_embeddings": ("embedding_model", "embedding_dim")},
+    )
+
+    engine = create_engine(url)
+    inspector = inspect(engine)
+    columns = {c["name"] for c in inspector.get_columns("conversation_message_embeddings")}
+    assert columns == {c.name for c in conversation_message_embeddings.columns}
+
+    with engine.connect() as conn:
+        row = conn.execute(
+            select(
+                conversation_message_embeddings.c.embedding_model,
+                conversation_message_embeddings.c.embedding_dim,
+            )
+        ).one()
+        assert (row.embedding_model, row.embedding_dim) == (None, None)  # legacy row: unknown
     engine.dispose()
