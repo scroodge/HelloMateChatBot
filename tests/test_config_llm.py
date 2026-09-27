@@ -304,6 +304,35 @@ def test_the_assistant_service_gets_its_own_llm_service_and_contacts_keep_theirs
     assert assistant_llm is not contact_llm and contact_llm.provider.model == "contact-model"
 
 
+def test_an_explicit_assistant_provider_needs_no_priority_gate(application) -> None:
+    """WI-2.4: a dedicated backend (this fixture sets ASSISTANT_LLM_PROVIDER=anthropic) means
+
+    contact and assistant calls can never contend, so nothing is gated.
+    """
+
+    assistant_llm = application.bot_data["assistant_service"].llm_service
+    contact_llm = application.bot_data["reply_service"].llm_service
+    assert assistant_llm.priority_gate is None and contact_llm.priority_gate is None
+
+
+def test_an_inherited_assistant_provider_shares_a_priority_gate(base_env) -> None:
+    """WI-2.4: with no ASSISTANT_LLM_* override, both groups resolve to the same backend, so
+
+    both LLMService instances must share one gate (the object identity is what matters: it is
+    how a contact call and a waiting assistant call actually coordinate).
+    """
+
+    base_env.setenv("ADMIN_USER_IDS", "100000001")
+    config = Config.from_env()
+    with Database(config.database_url) as db:
+        application = build_application(config, db)
+    assistant_llm = application.bot_data["assistant_service"].llm_service
+    contact_llm = application.bot_data["reply_service"].llm_service
+    assert assistant_llm.priority_gate is not None
+    assert assistant_llm.priority_gate is contact_llm.priority_gate
+    assert assistant_llm.is_assistant is True and contact_llm.is_assistant is False
+
+
 @pytest.mark.asyncio
 async def test_contact_calls_never_reach_the_assistant_provider(application, monkeypatch) -> None:
     result = MagicMock(

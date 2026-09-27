@@ -95,6 +95,7 @@ from app.services.greeting_service import GreetingService
 from app.services.learning_proposals_service import LearningProposalsService
 from app.services.llm import LLMService
 from app.services.llm.factory import build_fallback_llm_provider, build_llm_provider
+from app.services.local_model_priority import LocalModelPriorityGate
 from app.services.memory_service import MemoryService
 from app.services.mood_service import MoodService
 from app.services.owner_reply_pairing_service import OwnerReplyPairingService
@@ -160,13 +161,27 @@ def build_application(config: Config, database: Database, processing_status_serv
     memory_service = MemoryService(database.memory, config.memory_window_size)
     llm_provider = build_llm_provider(config)
     fallback_llm_provider = build_fallback_llm_provider(config)
-    llm_service = LLMService(llm_provider, database.feedback, fallback_llm_provider)
     # The assistant has its own provider group (ADR 0003): it may run on a different model, or
-    # even a different provider, without touching what contacts use.
+    # even a different provider, without touching what contacts use. When it is NOT explicitly
+    # overridden, both groups resolve to the exact same backend, and a shared priority gate
+    # (WI-2.4) makes sure a burst of assistant chatter never delays a contact's own reply.
+    shares_backend = (
+        config.assistant_llm_provider == config.llm_provider
+        and config.assistant_llm_base_url == config.llm_base_url
+        and config.assistant_llm_model == config.llm_model
+    )
+    priority_gate = LocalModelPriorityGate() if shares_backend else None
+    llm_service = LLMService(
+        llm_provider, database.feedback, fallback_llm_provider, priority_gate=priority_gate
+    )
     assistant_llm_provider = build_llm_provider(config, "assistant")
     assistant_fallback_provider = build_fallback_llm_provider(config, "assistant")
     assistant_llm_service = LLMService(
-        assistant_llm_provider, database.feedback, assistant_fallback_provider
+        assistant_llm_provider,
+        database.feedback,
+        assistant_fallback_provider,
+        priority_gate=priority_gate,
+        is_assistant=True,
     )
     embedding_service = EmbeddingService(
         base_url=config.llm_base_url,

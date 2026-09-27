@@ -9,6 +9,7 @@ from uuid import uuid4
 
 from app.models.generation import GenerationRequest, GenerationResult
 from app.services.llm.http_client import ProviderRequestError
+from app.services.local_model_priority import LocalModelPriorityGate
 from app.services.prompt_registry import (
     BASELINE_CONTEXT_POLICY_VERSION,
     BASELINE_PROMPT_VERSION,
@@ -31,10 +32,16 @@ class LLMService:
         provider: LLMProvider,
         feedback_repository: object | None = None,
         fallback_provider: LLMProvider | None = None,
+        *,
+        priority_gate: LocalModelPriorityGate | None = None,
+        is_assistant: bool = False,
     ) -> None:
         self.provider = provider
         self.feedback_repository = feedback_repository
         self.fallback_provider = fallback_provider
+        # WI-2.4: set only when the contact and assistant LLM groups share one backend.
+        self.priority_gate = priority_gate
+        self.is_assistant = is_assistant
 
     async def generate(self, request: GenerationRequest) -> GenerationResult:
         """Generate and persist metadata only, never the prompt or reply text."""
@@ -155,8 +162,36 @@ class LLMService:
         prompt_version: str = BASELINE_PROMPT_VERSION,
         context_policy_version: str = BASELINE_CONTEXT_POLICY_VERSION,
     ) -> str:
-        """Compatibility helper for text-only callers."""
+        """Compatibility helper for text-only callers.
 
+        On a shared backend (WI-2.4), an assistant call waits here until no contact call is in
+        flight; a contact call marks itself in flight for the duration so the assistant never
+        gets a head start ahead of it. Not gated at all when no ``priority_gate`` is configured
+        (a dedicated assistant backend, or the older no-priority behaviour).
+        """
+
+        if self.priority_gate is None:
+            return await self._complete_now(
+                messages, purpose, contact_user_id, prompt_version, context_policy_version
+            )
+        if self.is_assistant:
+            await self.priority_gate.wait_for_priority()
+            return await self._complete_now(
+                messages, purpose, contact_user_id, prompt_version, context_policy_version
+            )
+        async with self.priority_gate.contact_call():
+            return await self._complete_now(
+                messages, purpose, contact_user_id, prompt_version, context_policy_version
+            )
+
+    async def _complete_now(
+        self,
+        messages: list[dict[str, str]],
+        purpose: str,
+        contact_user_id: int | None,
+        prompt_version: str,
+        context_policy_version: str,
+    ) -> str:
         result = await self.generate(
             GenerationRequest(
                 messages, purpose, contact_user_id, prompt_version, context_policy_version

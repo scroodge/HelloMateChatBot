@@ -134,6 +134,7 @@ Rules:
 | `app/services/assistant_data_service.py` | Export and full wipe of one owner's assistant data (WI-3.10) |
 | `app/services/assistant_retention_service.py` | Prunes the action log past a configurable age (WI-3.10) |
 | `app/services/assistant_reembed_service.py` | Resumable re-embed of recall/assistant vectors after the model changes (WI-2.2); durable-job handler in `app/api/main.py`, triggered by `/repair reembed` |
+| `app/services/local_model_priority.py` | Contact replies never wait behind the assistant on a shared local model (WI-2.4); wired into `LLMService.complete()` |
 | `app/services/assistant_directives_service.py` | Persona/purpose/goal/standing instruction CRUD |
 | `app/services/assistant_task_service.py` | `TaskService`: lifecycle, recurrence, snooze, timezone handling, in-memory task drafts |
 | `app/services/assistant_time_grammar.py` | Pure ru/en time grammar and guarded `dateparser` fallback (ADR 0004) |
