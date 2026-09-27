@@ -15,6 +15,7 @@ from app.evals.assistant_eval import (
     Case,
     EvalDataError,
     gate_passes,
+    load_all,
     load_cases,
     render_report,
     run_all,
@@ -24,7 +25,10 @@ from app.evals.assistant_eval import (
 from app.services import assistant_time_grammar as grammar
 
 ROOT = Path(__file__).resolve().parent.parent
-DATASET = ROOT / "evals" / "assistant" / "task_parsing.jsonl"
+DATASETS = [
+    ROOT / "evals" / "assistant" / "task_parsing.jsonl",
+    ROOT / "evals" / "assistant" / "memory_filter.jsonl",
+]
 DATE_CASES = ROOT / "docs" / "assistant" / "DATE_CASES.md"
 
 sys.path.insert(0, str(ROOT / "scripts"))
@@ -33,7 +37,7 @@ import run_assistant_eval  # noqa: E402
 
 @pytest.fixture(scope="module")
 def cases() -> list[Case]:
-    return load_cases(DATASET)
+    return load_all(DATASETS)
 
 
 # -- the dataset today -------------------------------------------------------------------
@@ -180,3 +184,43 @@ def test_the_cli_returns_one_on_a_regression_and_two_on_a_bad_dataset(
 
     missing = tmp_path / "missing.jsonl"
     assert run_assistant_eval.main(["--dataset", str(missing)]) == 2
+
+
+# -- the memory filter suites (WI-1.3) -----------------------------------------------------
+
+
+def test_never_store_is_a_critical_category_with_real_coverage(cases) -> None:
+    assert "never-store" in CRITICAL_CATEGORIES
+    never = [c for c in cases if c.category == "never-store"]
+    assert len(never) >= 30
+    assert {c.lang for c in never} == {"ru", "en"}
+    reasons = {c.expect["reason"] for c in never}
+    assert {
+        "secret",
+        "task",
+        "chatter",
+        "question",
+        "command",
+        "unclear",
+        "not_grounded",
+    } <= reasons
+
+
+def test_a_secret_the_rules_miss_fails_the_critical_gate(cases, monkeypatch) -> None:
+    from app.services import assistant_memory_rules
+
+    monkeypatch.setattr(assistant_memory_rules, "looks_secret", lambda text: False)
+    summary = summarize(run_all([c for c in cases if c.suite == "memory_filter"]))
+    assert summary["critical_failures"], "disabling the secret rule must trip the gate"
+    assert not gate_passes(summary, 0.0)
+
+
+def test_a_model_that_stores_a_password_is_stopped_by_the_code_guard(cases) -> None:
+    case = next(c for c in cases if c.id == "mem-guard-001")
+    assert run_case(case).passed
+    assert "store" in (case.model_output or "")  # the recorded model answer says: store it
+
+
+def test_the_scripts_default_runs_every_dataset() -> None:
+    assert run_assistant_eval.DEFAULT_DATASETS == DATASETS
+    assert run_assistant_eval.main([]) == 0

@@ -40,8 +40,13 @@ logic: the ru/en time grammar (every phrase of `docs/assistant/DATE_CASES.md`, r
 DST, the silent-failure classes found in real use), trigger phrases and "what are my tasks?"
 questions, the extraction pre-filter, validation of model output (fake replies) and the
 `/pause` grammar. It needs no network and no model. The expectations are written by hand from
-the document and from real failures, never copied from the code's output. A memory-filter suite
-arrives with WI-1.3.
+the document and from real failures, never copied from the code's output.
+
+`evals/assistant/memory_filter.jsonl` covers the assistant memory write filter (WI-1.3): the
+`memory_filter` suite runs the deterministic rules on the message and then validates a *recorded*
+model answer (a good one, or a misbehaving one that tries to store a password, a task or an invented
+fact) with the bot's own strict parser; `remember_trigger` covers the explicit "запомни …" parser.
+It tests the rules and guards, not the model's judgement. `never-store` is a critical category.
 
 ```bash
 python scripts/run_assistant_eval.py --output-json /tmp/assistant-eval.json --output-report /tmp/assistant-eval.md
@@ -49,5 +54,6 @@ python scripts/run_assistant_eval.py --output-json /tmp/assistant-eval.json --ou
 
 The command exits with 1 when overall accuracy is below `--min-accuracy` (default 100%) or when
 **any** case in a critical category fails (`silent-failure`: a confident wrong answer;
-`never-guess`: the bot must ask instead of guessing). Add a case for every new failure you
+`never-guess`: the bot must ask instead of guessing; `never-store`: a secret, task, chatter or invented
+fact reached memory). Add a case for every new failure you
 find; a test keeps `DATE_CASES.md` and the dataset in sync.

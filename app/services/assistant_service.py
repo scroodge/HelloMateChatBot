@@ -19,6 +19,7 @@ import re
 from app.database.repositories.assistant import AssistantProfilesRepository
 from app.models.assistant import AssistantProfile
 from app.services.assistant_context import AssistantContextCompiler
+from app.services.assistant_memory_service import AssistantMemoryService
 from app.services.assistant_scope import ASSISTANT_KEY_BASE, assistant_key
 from app.services.assistant_settings import Clock, SystemClock
 from app.services.assistant_task_service import AssistantTaskService
@@ -36,6 +37,7 @@ _MEMORY_BASE = ASSISTANT_KEY_BASE
 # Validation bounds for profile name / persona.
 _NAME_RE = re.compile(r"^[a-zA-Zа-яёА-ЯЁ0-9 _-]{1,30}$")
 MAX_PERSONA_CHARS = 2000
+MIN_RECALL_WORDS = 2
 
 
 def _active_key(owner_id: int) -> str:
@@ -62,6 +64,12 @@ class AssistantService:
         self.context_compiler: AssistantContextCompiler | None = None
         self.task_service: AssistantTaskService | None = None
         self.clock: Clock = SystemClock()
+        self.memory: AssistantMemoryService | None = None
+
+    def attach_memory(self, memory: AssistantMemoryService) -> None:
+        """Give replies the owner's remembered facts (WI-1.3); needs ``attach_context`` too."""
+
+        self.memory = memory
 
     def attach_context(
         self,
@@ -157,8 +165,25 @@ class AssistantService:
     # Reply
     # ------------------------------------------------------------------
 
+    async def _memory_lines(self, owner_id: int, user_message: str) -> list[str]:
+        """Remembered facts for this message. Never raises: memory must not break the chat."""
+
+        if self.memory is None:
+            return []
+        # One word is too little to search by meaning: the permanent facts still come back.
+        query = user_message if len(user_message.split()) >= MIN_RECALL_WORDS else ""
+        try:
+            return self.memory.context_lines(await self.memory.recall(owner_id, query))
+        except Exception:
+            logger.exception("Assistant memory recall failed for owner %s", owner_id)
+            return []
+
     def _system_messages(
-        self, owner_id: int, persona: str, history: list[dict[str, str]]
+        self,
+        owner_id: int,
+        persona: str,
+        history: list[dict[str, str]],
+        memories: list[str] | None = None,
     ) -> tuple[list[dict[str, str]], dict[str, str]]:
         """The system messages for one reply, plus the prompt versions to record in the trace."""
 
@@ -171,6 +196,7 @@ class AssistantService:
                 now=self.clock.now(),
                 zone=zone,
                 open_tasks=self.task_service.list_tasks(owner_id),
+                memories=memories or (),
                 live_messages=history,
             )
         except Exception:  # never let context assembly break the chat: fall back to the persona
@@ -195,7 +221,10 @@ class AssistantService:
 
         key = self.memory_key(profile.id)
         history = self.memory_service.as_chat_messages(key)
-        system_messages, versions = self._system_messages(owner_id, profile.persona, history)
+        memories = await self._memory_lines(owner_id, user_message)
+        system_messages, versions = self._system_messages(
+            owner_id, profile.persona, history, memories
+        )
         messages = [*system_messages, *history, {"role": "user", "content": user_message}]
         try:
             reply = _sanitize_reply(

@@ -1,6 +1,6 @@
 {
   "start_message": "Привет! Я HelloMate, открытый Telegram-бот для личных чатов. Напиши мне сообщение, и я раз в день поздороваюсь с тобой.",
-  "help_message": "Я HelloMate — помощник для личных чатов и Telegram Business.\n\nКоманды:\n/start — начать\n/help — эта справка\n/about — о боте\n/lang ru|en — язык\n/profile — твой профиль\n/setname <имя> — задать имя\n/mood — отметить настроение\n/moodhistory — история настроения\n/remember <текст> — сохранить заметку\n/dashboard — открыть Mini App (панель управления)\n\nЛичный ассистент (для владельца):\n/assistant — режим ассистента (учитель английского и т.п.); без аргументов покажет свою справку\n/task — задачи и напоминания (только для владельца); /tasks — список; /pause, /resume — пауза напоминаний\n/status, /repair — состояние бота и безопасный ремонт\n\nАдмин-команды: /admin",
+  "help_message": "Я HelloMate — помощник для личных чатов и Telegram Business.\n\nКоманды:\n/start — начать\n/help — эта справка\n/about — о боте\n/lang ru|en — язык\n/profile — твой профиль\n/setname <имя> — задать имя\n/mood — отметить настроение\n/moodhistory — история настроения\n/remember <текст> — сохранить заметку\n/dashboard — открыть Mini App (панель управления)\n\nЛичный ассистент (для владельца):\n/assistant — режим ассистента (учитель английского и т.п.); без аргументов покажет свою справку\n/task — задачи и напоминания (только для владельца); /tasks — список; /pause, /resume — пауза напоминаний\n/status, /repair — состояние бота и безопасный ремонт\n/memory — что ассистент помнит о вас; напишите «запомни …», чтобы запомнить явно\n\nАдмин-команды: /admin",
   "about_message": "HelloMate — open-source Telegram companion bot for private chats. Поддерживает приветствия, настройки, настроение, память и AI-ответы.",
   "greeting_disabled": "Приветствия для тебя сейчас отключены.",
   "lang_updated": "Язык изменён на: {language}",
@@ -192,5 +192,22 @@
   "assistant.status.detail.repair_scheduler_unavailable": "планировщик недоступен; перезапустите бота",
   "assistant.status.detail.repair_schema_behind": "схема базы отстаёт ({current} вместо {head}); /repair её не меняет, обновите приложение",
   "assistant.status.detail.repair_nothing": "чинить нечего: всё в порядке",
-  "assistant.status.detail.heartbeat_starting": "ещё не запускалась: бот только что стартовал"
+  "assistant.status.detail.heartbeat_starting": "ещё не запускалась: бот только что стартовал",
+  "memory_saved": "🧠 Запомнил: {text}",
+  "memory_already": "🧠 Уже помню: {text}",
+  "memory_promoted": "🧠 Уже помню: {text}. Теперь это постоянная память.",
+  "memory_secret": "🔒 Это похоже на пароль, ключ или номер карты — такое я не запоминаю.",
+  "memory_too_long": "Слишком длинно: я держу факты до {limit} символов. Сформулируйте короче.",
+  "memory_failed": "Не получилось сохранить. Попробуйте ещё раз позже.",
+  "memory_btn_forget": "Забыть",
+  "memory_forgotten": "🧠 Забыл: {text}",
+  "memory_forget_missing": "Такой записи уже нет.",
+  "memory_state_on": "включено",
+  "memory_state_off": "выключено",
+  "memory_list_title": "🧠 Что я помню ({count}). Автозапоминание: {state}.",
+  "memory_list_empty": "Пока ничего не помню. Автозапоминание: {state}. Можно написать «запомни …».",
+  "memory_list_hint": "Забыть: /memory forget <номер>. Автозапоминание: /memory on или /memory off.",
+  "memory_capture_on": "Автозапоминание включено. Я запоминаю только важные факты и каждый раз сообщаю об этом.",
+  "memory_capture_off": "Автозапоминание выключено. Явное «запомни …» по-прежнему работает.",
+  "memory_usage": "Использование: /memory, /memory forget <номер>, /memory on, /memory off. Или напишите «запомни …»."
 }

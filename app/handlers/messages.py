@@ -10,6 +10,7 @@ from telegram.ext import ContextTypes
 from app.auth.admin import is_admin
 from app.handlers.helpers import is_business_update
 from app.handlers.incoming import handle_incoming_text
+from app.handlers.memory import handle_explicit_remember, schedule_auto_capture
 from app.handlers.tasks import consume_pending_input, handle_free_form_task, handle_trigger_text
 from app.services.assistant_service import AssistantService
 from app.services.settings_service import SettingsService
@@ -40,6 +41,11 @@ async def private_text_message(update: Update, context: ContextTypes.DEFAULT_TYP
     if await handle_trigger_text(update, context):
         return
 
+    # "запомни ..." in an active assistant chat stores a permanent memory, no model involved.
+    # It goes before free-form task detection: "запомни, что завтра у Вари праздник" is a fact.
+    if await handle_explicit_remember(update, context):
+        return
+
     # In an active assistant chat a free-form message may still be a task ("завтра в 9 ..."):
     # the model only recognizes it, the grammar resolves the time, the owner confirms.
     if await handle_free_form_task(update, context):
@@ -60,6 +66,8 @@ async def private_text_message(update: Update, context: ContextTypes.DEFAULT_TYP
         reply = await assistant_service.reply(user_id, message_text)
         if reply:
             await update.effective_message.reply_text(reply)
+            # After the answer, in the background: the owner never waits for the memory filter.
+            schedule_auto_capture(update, context, message_text)
         return
 
     # Respect the contact's reply mode here too. The default is "suggest", so

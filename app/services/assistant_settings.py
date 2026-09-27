@@ -27,6 +27,9 @@ DEFAULTS: dict[str, str] = {
     "assistant_digest_time": "20:00",
     "assistant_task_triggers_enabled": "1",
     "assistant_task_extraction_enabled": "1",
+    "assistant_memory_capture_enabled": "1",  # owner decision 2026-09-27: ON from the start
+    "assistant_memory_notify": "1",  # show a "🧠 Запомнил" note with a forget button
+    "assistant_memory_max_transient": "500",
     "assistant_paused_until": "",
     "assistant_auto_paused": "0",
     "assistant_blocked": "0",

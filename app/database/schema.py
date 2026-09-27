@@ -487,6 +487,32 @@ assistant_action_log = Table(
     Index("idx_assistant_action_log_owner_created", "owner_id", "created_at"),
 )
 
+# One atomic fact about the owner per row (ADR 0005). ``profile_id`` NULL means shared by all of
+# the owner's assistant profiles. Datetimes use the UTC text format of ``utc_iso``. Writes never
+# overwrite content; ``retired_at`` is for an explicit owner edit. ``embedding`` is a packed float32
+# blob and ``embedding_model``/``embedding_dim`` say which model produced it (WI-2.2 re-embeds).
+assistant_memories = Table(
+    "assistant_memories",
+    metadata,
+    Column("id", Integer, primary_key=True, autoincrement=True),
+    Column("owner_id", BigInteger, nullable=False),
+    Column("profile_id", Integer),
+    Column("content", Text, nullable=False),
+    Column("category", Text),
+    Column("permanence", Text, nullable=False),
+    Column("source", Text, nullable=False),
+    Column("recall_count", Integer, nullable=False, default=0),
+    Column("created_at", Text, nullable=False),
+    Column("updated_at", Text, nullable=False),
+    Column("last_recalled_at", Text),
+    Column("retired_at", Text),
+    Column("embedding", LargeBinary),
+    Column("embedding_model", Text),
+    Column("embedding_dim", Integer),
+    Index("idx_assistant_memories_owner_retired", "owner_id", "retired_at"),
+    Index("idx_assistant_memories_owner_category", "owner_id", "category"),
+)
+
 fact_categories = Table(
     "fact_categories",
     metadata,

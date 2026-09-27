@@ -1,6 +1,6 @@
 {
   "start_message": "Hi! I'm HelloMate, an open-source Telegram bot for private chats. Send me a message and I'll greet you once a day.",
-  "help_message": "I'm HelloMate — a companion for private chats and Telegram Business.\n\nCommands:\n/start — get started\n/help — this help\n/about — about the bot\n/lang ru|en — language\n/profile — your profile\n/setname <name> — set your name\n/mood — log your mood\n/moodhistory — mood history\n/remember <text> — save a note\n/dashboard — open the Mini App (admin panel)\n\nPersonal assistant (owner):\n/assistant — assistant mode (English teacher, etc.); run with no args for help\n/task — tasks and reminders (owner only); /tasks — list; /pause, /resume — pause reminders\n/status, /repair — bot health and safe repair\n\nAdmin commands: /admin",
+  "help_message": "I'm HelloMate — a companion for private chats and Telegram Business.\n\nCommands:\n/start — get started\n/help — this help\n/about — about the bot\n/lang ru|en — language\n/profile — your profile\n/setname <name> — set your name\n/mood — log your mood\n/moodhistory — mood history\n/remember <text> — save a note\n/dashboard — open the Mini App (admin panel)\n\nPersonal assistant (owner):\n/assistant — assistant mode (English teacher, etc.); run with no args for help\n/task — tasks and reminders (owner only); /tasks — list; /pause, /resume — pause reminders\n/status, /repair — bot health and safe repair\n/memory — what the assistant remembers about you; write \"remember ...\" to save something explicitly\n\nAdmin commands: /admin",
   "about_message": "HelloMate is an open-source Telegram companion bot for private chats. It supports greetings, settings, mood tracking, memory, and AI replies.",
   "greeting_disabled": "Greetings are currently disabled for you.",
   "lang_updated": "Language changed to: {language}",
@@ -192,5 +192,22 @@
   "assistant.status.detail.repair_scheduler_unavailable": "the scheduler is unavailable; restart the bot",
   "assistant.status.detail.repair_schema_behind": "the schema is behind ({current} instead of {head}); /repair does not change it, update the app",
   "assistant.status.detail.repair_nothing": "nothing to repair: all good",
-  "assistant.status.detail.heartbeat_starting": "has not run yet: the bot has just started"
+  "assistant.status.detail.heartbeat_starting": "has not run yet: the bot has just started",
+  "memory_saved": "🧠 Remembered: {text}",
+  "memory_already": "🧠 Already remembered: {text}",
+  "memory_promoted": "🧠 Already remembered: {text}. It is now permanent.",
+  "memory_secret": "🔒 That looks like a password, key or card number — I don't remember those.",
+  "memory_too_long": "Too long: I keep facts up to {limit} characters. Please shorten it.",
+  "memory_failed": "Could not save that. Please try again later.",
+  "memory_btn_forget": "Forget",
+  "memory_forgotten": "🧠 Forgot: {text}",
+  "memory_forget_missing": "That entry is already gone.",
+  "memory_state_on": "on",
+  "memory_state_off": "off",
+  "memory_list_title": "🧠 What I remember ({count}). Auto-capture: {state}.",
+  "memory_list_empty": "I don't remember anything yet. Auto-capture: {state}. You can write \"remember ...\".",
+  "memory_list_hint": "Forget: /memory forget <number>. Auto-capture: /memory on or /memory off.",
+  "memory_capture_on": "Auto-capture is on. I only keep important facts and tell you each time.",
+  "memory_capture_off": "Auto-capture is off. An explicit \"remember ...\" still works.",
+  "memory_usage": "Usage: /memory, /memory forget <number>, /memory on, /memory off. Or write \"remember ...\"."
 }

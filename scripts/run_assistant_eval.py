@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Run HelloMate's offline assistant eval sets (task parsing, extraction, /pause).
+"""Run HelloMate's offline assistant eval sets (tasks, extraction, /pause, memory filter).
 
 No network and no model: safe for CI. Exits non-zero when overall accuracy is below
 ``--min-accuracy`` or when ANY case in a critical category fails (silent wrong answers and
@@ -21,18 +21,21 @@ if str(PROJECT_ROOT) not in sys.path:
 from app.evals.assistant_eval import (  # noqa: E402
     EvalDataError,
     gate_passes,
-    load_cases,
+    load_all,
     render_report,
     run_all,
     summarize,
 )
 
-DEFAULT_DATASET = PROJECT_ROOT / "evals" / "assistant" / "task_parsing.jsonl"
+DEFAULT_DATASETS = [
+    PROJECT_ROOT / "evals" / "assistant" / "task_parsing.jsonl",
+    PROJECT_ROOT / "evals" / "assistant" / "memory_filter.jsonl",
+]
 
 
 def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--dataset", type=Path, default=DEFAULT_DATASET)
+    parser.add_argument("--dataset", type=Path, nargs="+", default=DEFAULT_DATASETS)
     parser.add_argument("--output-json", type=Path)
     parser.add_argument("--output-report", type=Path)
     parser.add_argument("--min-accuracy", type=float, default=1.0)
@@ -42,7 +45,7 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 def main(argv: list[str] | None = None) -> int:
     args = _parse_args(argv)
     try:
-        cases = load_cases(args.dataset)
+        cases = load_all(args.dataset)
     except (EvalDataError, OSError) as exc:
         print(f"Cannot load the dataset: {exc}", file=sys.stderr)
         return 2

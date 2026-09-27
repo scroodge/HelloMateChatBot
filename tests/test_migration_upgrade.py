@@ -16,6 +16,7 @@ from sqlalchemy import create_engine, insert, inspect, select
 from alembic import command
 from app.database.schema import (
     assistant_action_log,
+    assistant_memories,
     assistant_profiles,
     assistant_tasks,
     metadata,
@@ -55,7 +56,12 @@ def test_assistant_tasks_migration_keeps_existing_rows(tmp_path: Path) -> None:
             )
         )
 
-    upgrade_from(url, "99aabbccdde0", ["assistant_tasks", "assistant_action_log"], seed)
+    upgrade_from(
+        url,
+        "99aabbccdde0",
+        ["assistant_tasks", "assistant_action_log", "assistant_memories"],
+        seed,
+    )
 
     engine = create_engine(url)
     inspector = inspect(engine)
@@ -103,7 +109,7 @@ def test_action_log_migration_keeps_existing_tasks(tmp_path: Path) -> None:
             )
         )
 
-    upgrade_from(url, "aabbccddeef1", ["assistant_action_log"], seed)
+    upgrade_from(url, "aabbccddeef1", ["assistant_action_log", "assistant_memories"], seed)
 
     engine = create_engine(url)
     inspector = inspect(engine)
@@ -113,4 +119,51 @@ def test_action_log_migration_keeps_existing_tasks(tmp_path: Path) -> None:
     assert "idx_assistant_action_log_owner_created" in indexes
     with engine.connect() as conn:
         assert conn.execute(select(assistant_tasks.c.title)).scalar_one() == "существующая задача"
+    engine.dispose()
+
+
+def test_assistant_memories_migration_keeps_existing_rows(tmp_path: Path) -> None:
+    """The third assistant revision, applied on top of a database that already has tasks."""
+
+    url = f"sqlite:///{tmp_path / 'upgrade_memories.db'}"
+
+    def seed(conn) -> None:
+        conn.execute(
+            insert(assistant_tasks).values(
+                owner_id=100000001,
+                title="существующая задача",
+                status="open",
+                attempts=0,
+                failure_count=0,
+                source="command",
+                created_at="2026-06-01T12:00:00+00:00",
+                updated_at="2026-06-01T12:00:00+00:00",
+            )
+        )
+
+    upgrade_from(url, "bbccddeeff02", ["assistant_memories"], seed)
+
+    engine = create_engine(url)
+    inspector = inspect(engine)
+    columns = {column["name"] for column in inspector.get_columns("assistant_memories")}
+    assert columns == {column.name for column in assistant_memories.columns}
+    indexes = {index["name"] for index in inspector.get_indexes("assistant_memories")}
+    assert {
+        "idx_assistant_memories_owner_retired",
+        "idx_assistant_memories_owner_category",
+    } <= indexes
+    with engine.connect() as conn:
+        assert conn.execute(select(assistant_tasks.c.title)).scalar_one() == "существующая задача"
+        # An id beyond int4 is accepted, as Telegram ids may be, and recall_count defaults to 0.
+        conn.execute(
+            insert(assistant_memories).values(
+                owner_id=10_000_000_000_001,
+                content="Дочь зовут Варя",
+                permanence="permanent",
+                source="user_confirmed",
+                created_at="2026-09-27T12:00:00+00:00",
+                updated_at="2026-09-27T12:00:00+00:00",
+            )
+        )
+        assert conn.execute(select(assistant_memories.c.recall_count)).scalar_one() == 0
     engine.dispose()

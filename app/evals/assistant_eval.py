@@ -12,7 +12,14 @@ Each case is one JSON line::
      "expect": {"status": "ok", "due": "2026-09-27T09:30", "title": "..."}}
 
 Only the keys present in ``expect`` are compared. Times are local wall time in ``zone``
-(``due``) or UTC (``due_utc``). A memory-filter suite arrives with WI-1.3.
+(``due``) or UTC (``due_utc``).
+
+The memory-filter suites (WI-1.3) need no model either. ``memory_filter`` runs the deterministic
+rules on ``input`` and, when they let the message through, validates the recorded ``model_output``
+(what a good or a misbehaving evaluator might answer) with the same strict parser the bot uses.
+``remember_trigger`` checks the explicit "запомни ..." parser. ``never-store`` is critical: a
+secret, a task, chatter, a question or an invented fact must never be stored, whatever the model
+says.
 
 Categories in ``CRITICAL_CATEGORIES`` must pass 100%: they are the cases where a wrong answer
 is silent (a confident wrong time) or where the bot must ask instead of guessing.
@@ -29,11 +36,14 @@ from pathlib import Path
 from typing import Any
 from zoneinfo import ZoneInfo
 
+from app.services.assistant_memory_filter import extract_explicit
+from app.services.assistant_memory_filter import parse_model_output as parse_memory_output
+from app.services.assistant_memory_rules import skip_reason
 from app.services.assistant_pause_service import parse_pause
 from app.services.assistant_task_extractor import AssistantTaskExtractor, parse_model_output
 from app.services.assistant_time_grammar import parse_task_text, strip_trigger, task_list_mode
 
-CRITICAL_CATEGORIES = frozenset({"silent-failure", "never-guess"})
+CRITICAL_CATEGORIES = frozenset({"silent-failure", "never-guess", "never-store"})
 LOCAL_FORMAT = "%Y-%m-%dT%H:%M"
 UTC_FORMAT = "%Y-%m-%dT%H:%M:%S"
 
@@ -123,6 +133,26 @@ def _run_pause(case: Case) -> dict[str, Any]:
     return {"until": _local(parse_pause(case.input, now, zone), zone)}
 
 
+def _run_memory_filter(case: Case) -> dict[str, Any]:
+    reason = skip_reason(case.input)
+    if reason is not None:
+        return {"stored": False, "reason": reason}
+    verdict = parse_memory_output(case.model_output or "", case.input)
+    if not verdict.store:
+        return {"stored": False, "reason": verdict.reason}
+    return {
+        "stored": True,
+        "reason": "",
+        "content": verdict.content,
+        "category": verdict.category,
+        "permanence": verdict.permanence,
+    }
+
+
+def _run_remember_trigger(case: Case) -> dict[str, Any]:
+    return {"payload": extract_explicit(case.input)}
+
+
 SUITES: dict[str, Callable[[Case], dict[str, Any]]] = {
     "parse": _run_parse,
     "trigger": _run_trigger,
@@ -130,6 +160,8 @@ SUITES: dict[str, Callable[[Case], dict[str, Any]]] = {
     "prefilter": _run_prefilter,
     "model_output": _run_model_output,
     "pause": _run_pause,
+    "memory_filter": _run_memory_filter,
+    "remember_trigger": _run_remember_trigger,
 }
 
 
@@ -171,6 +203,20 @@ def load_cases(path: Path) -> list[Case]:
         cases.append(case)
     if not cases:
         raise EvalDataError(f"{path.name} has no cases")
+    return cases
+
+
+def load_all(paths: list[Path]) -> list[Case]:
+    """Load several dataset files; ids must be unique across all of them."""
+
+    cases: list[Case] = []
+    seen: set[str] = set()
+    for path in paths:
+        for case in load_cases(path):
+            if case.id in seen:
+                raise EvalDataError(f"{path.name}: duplicate id {case.id!r} across datasets")
+            seen.add(case.id)
+            cases.append(case)
     return cases
 
 

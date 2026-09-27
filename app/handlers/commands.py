@@ -6,6 +6,7 @@ from telegram import Update, WebAppInfo
 from telegram.ext import ContextTypes
 
 from app.handlers.helpers import get_language, reply
+from app.handlers.memory import remember_for_assistant
 from app.i18n import supported_languages, translate
 from app.services.profile_service import ProfileService
 from app.services.rag_service import RAGService
@@ -165,6 +166,9 @@ async def remember_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -
         return
 
     text = " ".join(context.args).strip()
+    # While an assistant profile is active /remember writes the assistant's own memory (WI-1.3).
+    if await remember_for_assistant(update, context, text):
+        return
     await rag_service.remember(update.effective_user.id, text)
     await update.effective_message.reply_text(translate("remember_saved", language, text=text))
 
