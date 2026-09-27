@@ -16,6 +16,7 @@ from app.services.assistant_scope import (
     ASSISTANT_KEY_BASE,
     AssistantScopeError,
     assistant_key,
+    ensure_assistant_key,
     ensure_contact_key,
     is_assistant_key,
 )
@@ -55,6 +56,13 @@ def test_ensure_contact_key_passes_contacts_and_refuses_assistant_keys() -> None
             ensure_contact_key(bad)
 
 
+def test_ensure_assistant_key_is_the_mirror_image() -> None:
+    for good in (KEY, -5, 0):
+        assert ensure_assistant_key(good) == good
+    with pytest.raises(AssistantScopeError):
+        ensure_assistant_key(CONTACT)
+
+
 # -- fixtures ----------------------------------------------------------------------------
 
 
@@ -79,6 +87,63 @@ def seed(db: Database) -> None:
     db.events.record(KEY, "message_received")
     db.examples.add_example(CONTACT, "вопрос", "ответ")
     db.examples.add_example(KEY, "вопрос", "ответ")
+
+
+# -- the scope column is set at write time (WI-1.7 step 2) -------------------------------
+
+
+def test_messages_and_embeddings_get_the_right_scope_at_write_time(db) -> None:
+    from sqlalchemy import select
+
+    from app.database.schema import conversation_message_embeddings, conversation_messages
+
+    seed(db)
+    with db.engine.connect() as conn:
+        scopes = {
+            row.user_id: row.scope
+            for row in conn.execute(
+                select(conversation_messages.c.user_id, conversation_messages.c.scope)
+            )
+        }
+        embedding_scopes = {
+            row.user_id: row.scope
+            for row in conn.execute(
+                select(
+                    conversation_message_embeddings.c.user_id,
+                    conversation_message_embeddings.c.scope,
+                )
+            )
+        }
+    assert scopes == {CONTACT: "contact", KEY: "assistant"}
+    assert embedding_scopes == {CONTACT: "contact", KEY: "assistant"}
+
+
+def test_the_assistant_only_wrapper_methods_refuse_a_contact_id(db) -> None:
+    memory = MemoryService(db.memory)
+    memory.record_user_message(CONTACT, "привет")
+    message = memory.recent_messages(CONTACT)[-1]
+    with pytest.raises(AssistantScopeError):
+        memory.add_assistant_message_embedding(message.id, CONTACT, b"\x00" * 16)
+    with pytest.raises(AssistantScopeError):
+        memory.set_assistant_recall_watermark(CONTACT, message.id)
+    with pytest.raises(AssistantScopeError):
+        memory.list_unindexed_assistant_messages(CONTACT, after_id=0, limit=10, min_chars=1)
+    with pytest.raises(AssistantScopeError):
+        memory.list_assistant_embeddings(CONTACT)
+    with pytest.raises(AssistantScopeError):
+        memory.list_assistant_messages_by_ids(CONTACT, {message.id})
+    with pytest.raises(AssistantScopeError):
+        memory.list_assistant_messages_around(CONTACT, message.id, before=1, after=1)
+
+
+def test_the_assistant_only_wrapper_methods_work_for_an_assistant_key(db) -> None:
+    memory = MemoryService(db.memory)
+    message = memory.record_user_message(KEY, "разговор с ассистентом длиной в предложение")
+    memory.add_assistant_message_embedding(message.id, KEY, b"\x00" * 16)
+    memory.set_assistant_recall_watermark(KEY, message.id)
+    assert memory.get_assistant_recall_watermark(KEY) == message.id
+    assert memory.list_assistant_embeddings(KEY) == [(message.id, b"\x00" * 16)]
+    assert [m.id for m in memory.list_assistant_messages_by_ids(KEY, {message.id})] == [message.id]
 
 
 # -- statistics count contacts only ------------------------------------------------------

@@ -26,6 +26,16 @@ from app.models.memory import (
 if TYPE_CHECKING:
     from app.database.db import Database
 
+# The assistant's own convention (app/services/assistant_scope.py): a negative or zero user_id
+# is an assistant key. Repeated here as a literal, not imported, so this storage layer does not
+# depend on the services layer; the migration backfills existing rows with the same comparison.
+_ASSISTANT_SCOPE = "assistant"
+_CONTACT_SCOPE = "contact"
+
+
+def _scope_of(user_id: int) -> str:
+    return _ASSISTANT_SCOPE if user_id <= 0 else _CONTACT_SCOPE
+
 
 class MemoryRepository(Protocol):
     """Persistence contract for conversation memory."""
@@ -45,6 +55,10 @@ class MemoryRepository(Protocol):
     def list_messages_before(
         self, user_id: int, *, before_id: int | None, limit: int
     ) -> tuple[list[ConversationMessage], bool]: ...
+
+    def list_messages_around(
+        self, user_id: int, anchor_id: int, *, before: int, after: int
+    ) -> list[ConversationMessage]: ...
 
     def count_owner_messages(self, user_id: int) -> int: ...
 
@@ -110,6 +124,7 @@ class MemoryRepositoryImpl:
                     content=message.content,
                     created_at=message.created_at.isoformat(),
                     authored_by=message.authored_by,
+                    scope=_scope_of(message.user_id),
                 )
             )
             message_id = int(result.inserted_primary_key[0])
@@ -297,6 +312,51 @@ class MemoryRepositoryImpl:
         messages.reverse()
         return messages, has_more
 
+    def list_messages_around(
+        self, user_id: int, anchor_id: int, *, before: int, after: int
+    ) -> list[ConversationMessage]:
+        """The anchor and its neighbours, oldest first; ``[]`` if the anchor isn't this user's."""
+
+        with self._db.engine.connect() as connection:
+            anchor = connection.execute(
+                select(conversation_messages).where(
+                    conversation_messages.c.user_id == user_id,
+                    conversation_messages.c.id == anchor_id,
+                )
+            ).all()
+            if not anchor:
+                return []
+            earlier = connection.execute(
+                select(conversation_messages)
+                .where(
+                    conversation_messages.c.user_id == user_id,
+                    conversation_messages.c.id < anchor_id,
+                )
+                .order_by(conversation_messages.c.id.desc())
+                .limit(before)
+            ).all()
+            later = connection.execute(
+                select(conversation_messages)
+                .where(
+                    conversation_messages.c.user_id == user_id,
+                    conversation_messages.c.id > anchor_id,
+                )
+                .order_by(conversation_messages.c.id.asc())
+                .limit(after)
+            ).all()
+        rows = [*reversed(earlier), *anchor, *later]
+        return [
+            ConversationMessage(
+                id=int(row.id),
+                user_id=int(row.user_id),
+                role=row.role,
+                content=row.content,
+                created_at=datetime.fromisoformat(row.created_at),
+                authored_by=getattr(row, "authored_by", None),
+            )
+            for row in rows
+        ]
+
     def get_summary(self, user_id: int) -> ConversationSummary | None:
         with self._db.engine.connect() as connection:
             row = connection.execute(
@@ -400,21 +460,23 @@ class MemoryRepositoryImpl:
         return profile
 
     def add_message_embedding(self, message_id: int, user_id: int, embedding: bytes) -> None:
+        values = {
+            "message_id": message_id,
+            "user_id": user_id,
+            "embedding": embedding,
+            "scope": _scope_of(user_id),
+        }
         with self._db.engine.begin() as connection:
             dialect = connection.engine.dialect.name
             if dialect == "postgresql":
                 from sqlalchemy.dialects.postgresql import insert as pg_insert
 
-                stmt = pg_insert(conversation_message_embeddings).values(
-                    message_id=message_id, user_id=user_id, embedding=embedding
-                )
+                stmt = pg_insert(conversation_message_embeddings).values(**values)
                 stmt = stmt.on_conflict_do_nothing(index_elements=["message_id"])
             else:
                 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 
-                stmt = sqlite_insert(conversation_message_embeddings).values(
-                    message_id=message_id, user_id=user_id, embedding=embedding
-                )
+                stmt = sqlite_insert(conversation_message_embeddings).values(**values)
                 stmt = stmt.on_conflict_do_nothing(index_elements=["message_id"])
             connection.execute(stmt)
 

@@ -11,7 +11,7 @@ from app.models.memory import (
     ConversationSummary,
     OwnerStyleProfile,
 )
-from app.services.assistant_scope import ensure_contact_key
+from app.services.assistant_scope import ensure_assistant_key, ensure_contact_key
 
 
 class MemoryService:
@@ -194,7 +194,7 @@ class MemoryService:
     # ── Semantic recall (Phase 13) ────────────────────────────────────────────
 
     def add_message_embedding(self, message_id: int, user_id: int, embedding: bytes) -> None:
-        ensure_contact_key(user_id)  # assistant threads are not indexed until WI-1.4
+        ensure_contact_key(user_id)
         self.repository.add_message_embedding(message_id, user_id, embedding)
 
     def get_recall_watermark(self, user_id: int) -> int:
@@ -228,3 +228,45 @@ class MemoryService:
 
         messages = self.recent_messages(user_id)
         return [{"role": message.role, "content": message.content} for message in messages]
+
+    # ── Assistant history search (WI-1.4) ─────────────────────────────────────
+    #
+    # The mirror image of the recall methods above, guarded the other way: these refuse a
+    # contact id, so a bug can never index or search a contact's messages through this path
+    # (and the guarded contact methods above can never touch an assistant's).
+
+    def add_assistant_message_embedding(self, message_id: int, key: int, embedding: bytes) -> None:
+        ensure_assistant_key(key)
+        self.repository.add_message_embedding(message_id, key, embedding)
+
+    def get_assistant_recall_watermark(self, key: int) -> int:
+        ensure_assistant_key(key)
+        return self.repository.get_recall_watermark(key)
+
+    def set_assistant_recall_watermark(self, key: int, watermark_id: int) -> None:
+        ensure_assistant_key(key)
+        self.repository.set_recall_watermark(key, watermark_id)
+
+    def list_unindexed_assistant_messages(
+        self, key: int, *, after_id: int, limit: int, min_chars: int
+    ) -> list[ConversationMessage]:
+        ensure_assistant_key(key)
+        return self.repository.list_unindexed_messages(
+            key, after_id=after_id, limit=limit, min_chars=min_chars
+        )
+
+    def list_assistant_embeddings(self, key: int) -> list[tuple[int, bytes]]:
+        ensure_assistant_key(key)
+        return self.repository.list_embeddings_for_user(key)
+
+    def list_assistant_messages_by_ids(
+        self, key: int, message_ids: set[int]
+    ) -> list[ConversationMessage]:
+        ensure_assistant_key(key)
+        return self.repository.list_messages_by_ids(key, message_ids)
+
+    def list_assistant_messages_around(
+        self, key: int, anchor_id: int, *, before: int, after: int
+    ) -> list[ConversationMessage]:
+        ensure_assistant_key(key)
+        return self.repository.list_messages_around(key, anchor_id, before=before, after=after)

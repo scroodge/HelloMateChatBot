@@ -11,7 +11,18 @@ from __future__ import annotations
 from pathlib import Path
 
 from alembic.config import Config
-from sqlalchemy import create_engine, insert, inspect, select
+from sqlalchemy import (
+    Column,
+    Integer,
+    LargeBinary,
+    MetaData,
+    Table,
+    Text,
+    create_engine,
+    insert,
+    inspect,
+    select,
+)
 
 from alembic import command
 from app.database.schema import (
@@ -19,20 +30,40 @@ from app.database.schema import (
     assistant_memories,
     assistant_profiles,
     assistant_tasks,
+    conversation_message_embeddings,
+    conversation_messages,
     metadata,
 )
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 
 
-def upgrade_from(url: str, previous_head: str, added_tables: list[str], seed) -> None:
-    """Recreate a database as it looked at ``previous_head`` and upgrade it to head."""
+def upgrade_from(
+    url: str,
+    previous_head: str,
+    added_tables: list[str],
+    seed,
+    *,
+    drop_indexes: tuple[str, ...] = (),
+    drop_columns: dict[str, tuple[str, ...]] | None = None,
+) -> None:
+    """Recreate a database as it looked at ``previous_head`` and upgrade it to head.
+
+    ``create_all`` always builds *today's* schema, so a revision under test that only adds a
+    column to an existing table (rather than a whole new table) needs that column (and any index
+    on it) removed too, via ``drop_indexes``/``drop_columns``, to reproduce the prior shape.
+    """
 
     engine = create_engine(url)
     metadata.create_all(engine)
     with engine.begin() as conn:
         for name in added_tables:
             conn.exec_driver_sql(f"DROP TABLE {name}")
+        for index in drop_indexes:
+            conn.exec_driver_sql(f"DROP INDEX {index}")
+        for table, columns in (drop_columns or {}).items():
+            for column in columns:
+                conn.exec_driver_sql(f"ALTER TABLE {table} DROP COLUMN {column}")
         seed(conn)
     engine.dispose()
 
@@ -41,6 +72,17 @@ def upgrade_from(url: str, previous_head: str, added_tables: list[str], seed) ->
     cfg.set_main_option("sqlalchemy.url", url)
     command.stamp(cfg, previous_head)
     command.upgrade(cfg, "head")
+
+
+# conversation_messages/conversation_message_embeddings.scope arrives in dd0011223344, after every
+# revision the tests below stamp; create_all() always builds it, so each must roll it back first.
+_SCOPE_ROLLBACK = {
+    "drop_indexes": ("idx_conversation_messages_scope_user", "idx_message_embeddings_scope_user"),
+    "drop_columns": {
+        "conversation_messages": ("scope",),
+        "conversation_message_embeddings": ("scope",),
+    },
+}
 
 
 def test_assistant_tasks_migration_keeps_existing_rows(tmp_path: Path) -> None:
@@ -61,6 +103,7 @@ def test_assistant_tasks_migration_keeps_existing_rows(tmp_path: Path) -> None:
         "99aabbccdde0",
         ["assistant_tasks", "assistant_action_log", "assistant_memories"],
         seed,
+        **_SCOPE_ROLLBACK,
     )
 
     engine = create_engine(url)
@@ -109,7 +152,9 @@ def test_action_log_migration_keeps_existing_tasks(tmp_path: Path) -> None:
             )
         )
 
-    upgrade_from(url, "aabbccddeef1", ["assistant_action_log", "assistant_memories"], seed)
+    upgrade_from(
+        url, "aabbccddeef1", ["assistant_action_log", "assistant_memories"], seed, **_SCOPE_ROLLBACK
+    )
 
     engine = create_engine(url)
     inspector = inspect(engine)
@@ -141,7 +186,7 @@ def test_assistant_memories_migration_keeps_existing_rows(tmp_path: Path) -> Non
             )
         )
 
-    upgrade_from(url, "bbccddeeff02", ["assistant_memories"], seed)
+    upgrade_from(url, "bbccddeeff02", ["assistant_memories"], seed, **_SCOPE_ROLLBACK)
 
     engine = create_engine(url)
     inspector = inspect(engine)
@@ -166,4 +211,109 @@ def test_assistant_memories_migration_keeps_existing_rows(tmp_path: Path) -> Non
             )
         )
         assert conn.execute(select(assistant_memories.c.recall_count)).scalar_one() == 0
+    engine.dispose()
+
+
+def test_conversation_scope_migration_backfills_from_the_sign_of_user_id(tmp_path: Path) -> None:
+    """WI-1.7 step 2: the assistant's own history gets its own explicit scope."""
+
+    url = f"sqlite:///{tmp_path / 'upgrade_scope.db'}"
+    engine = create_engine(url)
+
+    # The pre-migration shape of the two tables (no ``scope`` column yet).
+    old_meta = MetaData()
+    old_messages = Table(
+        "conversation_messages",
+        old_meta,
+        Column("id", Integer, primary_key=True, autoincrement=True),
+        Column("user_id", Integer, nullable=False),
+        Column("role", Text, nullable=False),
+        Column("content", Text, nullable=False),
+        Column("created_at", Text, nullable=False),
+        Column("authored_by", Text),
+    )
+    old_embeddings = Table(
+        "conversation_message_embeddings",
+        old_meta,
+        Column("message_id", Integer, primary_key=True, autoincrement=False),
+        Column("user_id", Integer, nullable=False),
+        Column("embedding", LargeBinary, nullable=False),
+    )
+    old_meta.create_all(engine)
+    metadata.create_all(engine)  # everything else, at the shape of ccddeeff0003 (unaffected)
+
+    contact_id, assistant_id = 555000001, -(10_000_000_000_000 + 7)
+    with engine.begin() as conn:
+        conn.execute(
+            insert(old_messages).values(
+                id=1,
+                user_id=contact_id,
+                role="user",
+                content="привет",
+                created_at="2026-09-01T10:00:00+00:00",
+            )
+        )
+        conn.execute(
+            insert(old_messages).values(
+                id=2,
+                user_id=assistant_id,
+                role="user",
+                content="как дела",
+                created_at="2026-09-01T10:00:00+00:00",
+            )
+        )
+        conn.execute(
+            insert(old_embeddings).values(message_id=1, user_id=contact_id, embedding=b"\x00" * 8)
+        )
+        conn.execute(
+            insert(old_embeddings).values(message_id=2, user_id=assistant_id, embedding=b"\x00" * 8)
+        )
+    engine.dispose()
+
+    cfg = Config()
+    cfg.set_main_option("script_location", str(REPO_ROOT / "alembic"))
+    cfg.set_main_option("sqlalchemy.url", url)
+    command.stamp(cfg, "ccddeeff0003")
+    command.upgrade(cfg, "head")
+
+    engine = create_engine(url)
+    inspector = inspect(engine)
+    columns = {c["name"] for c in inspector.get_columns("conversation_messages")}
+    assert columns == {c.name for c in conversation_messages.columns}
+    columns = {c["name"] for c in inspector.get_columns("conversation_message_embeddings")}
+    assert columns == {c.name for c in conversation_message_embeddings.columns}
+    assert "idx_conversation_messages_scope_user" in {
+        i["name"] for i in inspector.get_indexes("conversation_messages")
+    }
+    assert "idx_message_embeddings_scope_user" in {
+        i["name"] for i in inspector.get_indexes("conversation_message_embeddings")
+    }
+
+    with engine.connect() as conn:
+        rows = conn.execute(select(conversation_messages.c.id, conversation_messages.c.scope)).all()
+        assert {row.id: row.scope for row in rows} == {1: "contact", 2: "assistant"}
+        emb_rows = conn.execute(
+            select(
+                conversation_message_embeddings.c.message_id,
+                conversation_message_embeddings.c.scope,
+            )
+        ).all()
+        assert {row.message_id: row.scope for row in emb_rows} == {1: "contact", 2: "assistant"}
+        # A fresh write from the running app still gets the right scope (repository logic, not
+        # just the backfill), and old rows keep their content untouched.
+        conn.execute(
+            insert(conversation_messages).values(
+                user_id=assistant_id,
+                role="assistant",
+                content="привет!",
+                created_at="2026-09-01T10:01:00+00:00",
+                scope="assistant",
+            )
+        )
+        assert (
+            conn.execute(
+                select(conversation_messages.c.content).where(conversation_messages.c.id == 1)
+            ).scalar_one()
+            == "привет"
+        )
     engine.dispose()

@@ -1,6 +1,6 @@
 {
   "start_message": "Привет! Я HelloMate, открытый Telegram-бот для личных чатов. Напиши мне сообщение, и я раз в день поздороваюсь с тобой.",
-  "help_message": "Я HelloMate — помощник для личных чатов и Telegram Business.\n\nКоманды:\n/start — начать\n/help — эта справка\n/about — о боте\n/lang ru|en — язык\n/profile — твой профиль\n/setname <имя> — задать имя\n/mood — отметить настроение\n/moodhistory — история настроения\n/remember <текст> — сохранить заметку\n/dashboard — открыть Mini App (панель управления)\n\nЛичный ассистент (для владельца):\n/assistant — режим ассистента (учитель английского и т.п.); без аргументов покажет свою справку\n/task — задачи и напоминания (только для владельца); /tasks — список; /pause, /resume — пауза напоминаний\n/status, /repair — состояние бота и безопасный ремонт\n/memory — что ассистент помнит о вас; напишите «запомни …», чтобы запомнить явно\n\nАдмин-команды: /admin",
+  "help_message": "Я HelloMate — помощник для личных чатов и Telegram Business.\n\nКоманды:\n/start — начать\n/help — эта справка\n/about — о боте\n/lang ru|en — язык\n/profile — твой профиль\n/setname <имя> — задать имя\n/mood — отметить настроение\n/moodhistory — история настроения\n/remember <текст> — сохранить заметку\n/dashboard — открыть Mini App (панель управления)\n\nЛичный ассистент (для владельца):\n/assistant — режим ассистента (учитель английского и т.п.); без аргументов покажет свою справку\n/task — задачи и напоминания (только для владельца); /tasks — список; /pause, /resume — пауза напоминаний\n/status, /repair — состояние бота и безопасный ремонт\n/memory — что ассистент помнит о вас; напишите «запомни …», чтобы запомнить явно\n/history search <текст> — найти в архиве активного профиля; /history expand <номер> — контекст вокруг\n\nАдмин-команды: /admin",
   "about_message": "HelloMate — open-source Telegram companion bot for private chats. Поддерживает приветствия, настройки, настроение, память и AI-ответы.",
   "greeting_disabled": "Приветствия для тебя сейчас отключены.",
   "lang_updated": "Язык изменён на: {language}",
@@ -209,5 +209,13 @@
   "memory_list_hint": "Забыть: /memory forget <номер>. Автозапоминание: /memory on или /memory off.",
   "memory_capture_on": "Автозапоминание включено. Я запоминаю только важные факты и каждый раз сообщаю об этом.",
   "memory_capture_off": "Автозапоминание выключено. Явное «запомни …» по-прежнему работает.",
-  "memory_usage": "Использование: /memory, /memory forget <номер>, /memory on, /memory off. Или напишите «запомни …»."
+  "memory_usage": "Использование: /memory, /memory forget <номер>, /memory on, /memory off. Или напишите «запомни …».",
+  "history_no_active_profile": "Нет активного профиля ассистента. Выберите: /assistant use <имя>.",
+  "history_usage": "Использование: /history search <запрос> или /history expand <номер>.",
+  "history_search_empty": "Ничего похожего на «{query}» не нашёл в истории.",
+  "history_search_title": "🔎 По запросу «{query}»:",
+  "history_search_line": "#{id} {when}: {text}",
+  "history_search_hint": "Подробнее: /history expand <номер>.",
+  "history_expand_missing": "Такого сообщения в этом профиле нет.",
+  "history_expand_title": "Вокруг сообщения #{id}:"
 }

@@ -19,6 +19,7 @@ import re
 from app.database.repositories.assistant import AssistantProfilesRepository
 from app.models.assistant import AssistantProfile
 from app.services.assistant_context import AssistantContextCompiler
+from app.services.assistant_history_service import AssistantHistoryService
 from app.services.assistant_memory_service import AssistantMemoryService
 from app.services.assistant_scope import ASSISTANT_KEY_BASE, assistant_key
 from app.services.assistant_settings import Clock, SystemClock
@@ -65,11 +66,17 @@ class AssistantService:
         self.task_service: AssistantTaskService | None = None
         self.clock: Clock = SystemClock()
         self.memory: AssistantMemoryService | None = None
+        self.history: AssistantHistoryService | None = None
 
     def attach_memory(self, memory: AssistantMemoryService) -> None:
         """Give replies the owner's remembered facts (WI-1.3); needs ``attach_context`` too."""
 
         self.memory = memory
+
+    def attach_history(self, history: AssistantHistoryService) -> None:
+        """Index each turn for later search (WI-1.4, ``/history search|expand``)."""
+
+        self.history = history
 
     def attach_context(
         self,
@@ -243,4 +250,11 @@ class AssistantService:
         # Persist the exchange (user then assistant) into the isolated thread.
         self.memory_service.record_user_message(key, user_message)
         self.memory_service.record_assistant_message(key, reply, authored_by="bot")
+        if self.history is not None:
+            try:
+                self.history.schedule_index(key)
+            except Exception:  # indexing is a background nicety, never worth failing the reply
+                logger.exception(
+                    "Could not schedule assistant history indexing for owner %s", owner_id
+                )
         return reply

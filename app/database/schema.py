@@ -89,13 +89,17 @@ conversation_messages = Table(
     "conversation_messages",
     metadata,
     Column("id", Integer, primary_key=True, autoincrement=True),
-    Column("user_id", Integer, nullable=False),
+    # BigInteger because a negative assistant key (WI-1.7) shares this column with contact ids.
+    Column("user_id", BigInteger, nullable=False),
     Column("role", Text, nullable=False),
     Column("content", Text, nullable=False),
     Column("created_at", Text, nullable=False),
     # "contact" | "owner" (real human reply) | "bot" (AI-generated) | NULL (legacy)
     Column("authored_by", Text),
+    # "contact" | "assistant" (WI-1.7 step 2); set from the sign of user_id at write time.
+    Column("scope", Text, nullable=False, server_default="contact"),
     Index("idx_conversation_messages_user_created", "user_id", "created_at"),
+    Index("idx_conversation_messages_scope_user", "scope", "user_id"),
 )
 
 conversation_summaries = Table(
@@ -412,15 +416,17 @@ conversation_message_embeddings = Table(
     "conversation_message_embeddings",
     metadata,
     Column("message_id", Integer, primary_key=True, autoincrement=False),
-    Column("user_id", Integer, nullable=False),
+    Column("user_id", BigInteger, nullable=False),
     Column("embedding", LargeBinary, nullable=False),
+    Column("scope", Text, nullable=False, server_default="contact"),
     Index("idx_message_embeddings_user", "user_id"),
+    Index("idx_message_embeddings_scope_user", "scope", "user_id"),
 )
 
 recall_index_meta = Table(
     "recall_index_meta",
     metadata,
-    Column("user_id", Integer, primary_key=True, autoincrement=False),
+    Column("user_id", BigInteger, primary_key=True, autoincrement=False),
     Column("watermark_id", Integer, nullable=False, default=0),
     Column("updated_at", Text, nullable=False),
 )

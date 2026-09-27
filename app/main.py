@@ -50,6 +50,7 @@ from app.handlers.commands import (
     setname_command,
     start,
 )
+from app.handlers.history import history_command
 from app.handlers.memory import memory_command
 from app.handlers.messages import private_text_message
 from app.handlers.mood import mood_command, mood_history_command
@@ -69,6 +70,7 @@ from app.services.assistant_actions import ActionExecutor
 from app.services.assistant_context import AssistantContextCompiler
 from app.services.assistant_diagnostics import AssistantDiagnostics, ProviderInfo
 from app.services.assistant_heartbeat_service import AssistantHeartbeatService, RuleDecider
+from app.services.assistant_history_service import AssistantHistoryService
 from app.services.assistant_memory_filter import AssistantMemoryCapture, AssistantMemoryFilter
 from app.services.assistant_memory_service import AssistantMemoryService
 from app.services.assistant_pause_service import AssistantPauseService
@@ -252,6 +254,11 @@ def build_application(config: Config, database: Database, processing_status_serv
         memory_filter=AssistantMemoryFilter(assistant_llm_service),
         settings=assistant_settings,
     )
+    assistant_history_service = AssistantHistoryService(
+        memory_service=memory_service,
+        embedding_service=embedding_service,
+    )
+    assistant_service.attach_history(assistant_history_service)
     recall_service = RecallService(
         memory_service=memory_service,
         embedding_service=embedding_service,
@@ -336,6 +343,7 @@ def build_application(config: Config, database: Database, processing_status_serv
     application.bot_data["assistant_service"] = assistant_service
     application.bot_data["assistant_task_service"] = assistant_task_service
     application.bot_data["assistant_memory_capture"] = assistant_memory_capture
+    application.bot_data["assistant_history_service"] = assistant_history_service
     application.bot_data["assistant_task_capture"] = assistant_task_capture
     application.bot_data["assistant_heartbeat_service"] = assistant_heartbeat_service
     application.bot_data["assistant_pause_service"] = assistant_pause_service
@@ -440,6 +448,7 @@ def build_application(config: Config, database: Database, processing_status_serv
     application.add_handler(CommandHandler("cancel", cancel_command, filters=private_chat))
     application.add_handler(CommandHandler("pause", pause_command, filters=private_chat))
     application.add_handler(CommandHandler("memory", memory_command, filters=private_chat))
+    application.add_handler(CommandHandler("history", history_command, filters=private_chat))
     application.add_handler(CommandHandler("status", status_command, filters=private_chat))
     application.add_handler(CommandHandler("repair", repair_command, filters=private_chat))
     application.add_handler(CommandHandler("resume", resume_command, filters=private_chat))

@@ -1,6 +1,6 @@
 {
   "start_message": "Hi! I'm HelloMate, an open-source Telegram bot for private chats. Send me a message and I'll greet you once a day.",
-  "help_message": "I'm HelloMate — a companion for private chats and Telegram Business.\n\nCommands:\n/start — get started\n/help — this help\n/about — about the bot\n/lang ru|en — language\n/profile — your profile\n/setname <name> — set your name\n/mood — log your mood\n/moodhistory — mood history\n/remember <text> — save a note\n/dashboard — open the Mini App (admin panel)\n\nPersonal assistant (owner):\n/assistant — assistant mode (English teacher, etc.); run with no args for help\n/task — tasks and reminders (owner only); /tasks — list; /pause, /resume — pause reminders\n/status, /repair — bot health and safe repair\n/memory — what the assistant remembers about you; write \"remember ...\" to save something explicitly\n\nAdmin commands: /admin",
+  "help_message": "I'm HelloMate — a companion for private chats and Telegram Business.\n\nCommands:\n/start — get started\n/help — this help\n/about — about the bot\n/lang ru|en — language\n/profile — your profile\n/setname <name> — set your name\n/mood — log your mood\n/moodhistory — mood history\n/remember <text> — save a note\n/dashboard — open the Mini App (admin panel)\n\nPersonal assistant (owner):\n/assistant — assistant mode (English teacher, etc.); run with no args for help\n/task — tasks and reminders (owner only); /tasks — list; /pause, /resume — pause reminders\n/status, /repair — bot health and safe repair\n/memory — what the assistant remembers about you; write \"remember ...\" to save something explicitly\n/history search <text> — search the active profile's archive; /history expand <number> — context around it\n\nAdmin commands: /admin",
   "about_message": "HelloMate is an open-source Telegram companion bot for private chats. It supports greetings, settings, mood tracking, memory, and AI replies.",
   "greeting_disabled": "Greetings are currently disabled for you.",
   "lang_updated": "Language changed to: {language}",
@@ -209,5 +209,13 @@
   "memory_list_hint": "Forget: /memory forget <number>. Auto-capture: /memory on or /memory off.",
   "memory_capture_on": "Auto-capture is on. I only keep important facts and tell you each time.",
   "memory_capture_off": "Auto-capture is off. An explicit \"remember ...\" still works.",
-  "memory_usage": "Usage: /memory, /memory forget <number>, /memory on, /memory off. Or write \"remember ...\"."
+  "memory_usage": "Usage: /memory, /memory forget <number>, /memory on, /memory off. Or write \"remember ...\".",
+  "history_no_active_profile": "No active assistant profile. Choose one: /assistant use <name>.",
+  "history_usage": "Usage: /history search <query> or /history expand <number>.",
+  "history_search_empty": "Nothing like \"{query}\" found in the history.",
+  "history_search_title": "🔎 For \"{query}\":",
+  "history_search_line": "#{id} {when}: {text}",
+  "history_search_hint": "More context: /history expand <number>.",
+  "history_expand_missing": "There is no such message in this profile.",
+  "history_expand_title": "Around message #{id}:"
 }

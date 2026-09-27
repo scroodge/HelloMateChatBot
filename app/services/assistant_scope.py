@@ -44,3 +44,18 @@ def ensure_contact_key(user_id: int) -> int:
             "contact-side features must not handle it."
         )
     return user_id
+
+
+def ensure_assistant_key(user_id: int) -> int:
+    """Return ``user_id`` unchanged, or raise when it is a contact id.
+
+    The mirror image of :func:`ensure_contact_key`, for assistant-only features (history search,
+    WI-1.4) that must never be pointed at a contact by a caller's mistake.
+    """
+
+    if not is_assistant_key(user_id):
+        raise AssistantScopeError(
+            f"Key {user_id} belongs to a contact, not to the assistant; "
+            "assistant-only features must not handle it."
+        )
+    return user_id
