@@ -4,8 +4,10 @@ from __future__ import annotations
 
 import math
 import struct
+from collections.abc import Sequence
 
 import httpx
+import numpy as np
 
 
 class EmbeddingService:
@@ -85,3 +87,45 @@ def cosine_similarity(left: bytes, right: bytes) -> float:
     if left_norm == 0 or right_norm == 0:
         return -1.0
     return dot / (left_norm * right_norm)
+
+
+def batch_cosine_similarity(query: bytes, candidates: Sequence[bytes]) -> list[float]:
+    """Cosine similarity of ``query`` against every item in ``candidates``, in one batch (WI-2.6).
+
+    Returns the same numbers as calling ``cosine_similarity(query, c)`` for each ``c`` in
+    ``candidates`` — including the -1.0 sentinel for a dimension mismatch or a zero vector — but
+    computed as a single vectorized numpy operation instead of a per-pair Python loop. This is
+    ~10x+ faster on a few thousand candidates; callers on a large corpus should run it via
+    ``asyncio.to_thread`` so it never blocks the event loop.
+    """
+
+    scores = [-1.0] * len(candidates)
+    if not candidates:
+        return scores
+
+    query_dim = len(query) // 4
+    if query_dim == 0:
+        return scores
+    query_vec = np.frombuffer(query, dtype="<f4").astype(np.float64)
+    query_norm = float(np.linalg.norm(query_vec))
+    if query_norm == 0:
+        return scores
+
+    same_dim = [i for i, blob in enumerate(candidates) if len(blob) // 4 == query_dim]
+    if not same_dim:
+        return scores
+
+    matrix = (
+        np.frombuffer(b"".join(candidates[i] for i in same_dim), dtype="<f4")
+        .reshape(len(same_dim), query_dim)
+        .astype(np.float64)
+    )
+    row_norms = np.linalg.norm(matrix, axis=1)
+    denom = row_norms * query_norm
+    with np.errstate(invalid="ignore", divide="ignore"):
+        raw_scores = (matrix @ query_vec) / denom
+
+    for position, index in enumerate(same_dim):
+        if row_norms[position] != 0:
+            scores[index] = float(raw_scores[position])
+    return scores

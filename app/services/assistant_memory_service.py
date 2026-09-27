@@ -20,6 +20,7 @@ facts, so a model outage never blocks a reply.
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import math
 from dataclasses import dataclass
@@ -33,7 +34,7 @@ from app.models.assistant_memory import (
 )
 from app.services.assistant_memory_rules import looks_secret
 from app.services.assistant_settings import AssistantSettings, Clock, SystemClock
-from app.services.embedding_service import cosine_similarity
+from app.services.embedding_service import batch_cosine_similarity, cosine_similarity
 
 logger = logging.getLogger(__name__)
 
@@ -227,11 +228,14 @@ class AssistantMemoryService:
         if vector is None:
             return self._fallback(memories, limit)
 
+        comparable = [m for m in memories if self._comparable(m, vector)]
+        # Vectorized (WI-2.6): one batched numpy pass instead of a per-pair Python loop, run off
+        # the event loop so a large memory set never blocks a chat reply in flight.
+        similarities = await asyncio.to_thread(
+            batch_cosine_similarity, vector, [m.embedding for m in comparable]
+        )
         scored: list[tuple[float, float, AssistantMemory]] = []
-        for memory in memories:
-            if not self._comparable(memory, vector):
-                continue
-            similarity = cosine_similarity(vector, memory.embedding)
+        for memory, similarity in zip(comparable, similarities, strict=True):
             if similarity < self.min_similarity:
                 continue
             boost = math.log2(memory.recall_count + 1) * self.recall_weight

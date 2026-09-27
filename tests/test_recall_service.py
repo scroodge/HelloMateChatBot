@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import struct
 from unittest.mock import AsyncMock, MagicMock
 
@@ -184,6 +185,44 @@ async def test_embedding_error_stops_batch_and_keeps_partial_watermark(tmp_path)
 
         # Watermark points at the last successful message
         assert memory.get_recall_watermark(1) == m1.id
+
+
+@pytest.mark.asyncio
+async def test_retrieve_does_not_block_the_event_loop_while_scoring(tmp_path, monkeypatch) -> None:
+    """WI-2.6: the similarity search runs off the event loop (asyncio.to_thread)."""
+
+    import time
+
+    import app.services.recall_service as recall_module
+
+    db, memory, emb, recall = _make_services(tmp_path)
+    with db:
+        memory.record_user_message(1, "Сообщение для поиска")
+        emb.embed = AsyncMock(return_value=_pack([1.0, 0.0]))
+        await recall.maybe_index(1)
+
+        def _slow_batch_cosine_similarity(query, candidates):
+            time.sleep(0.2)  # simulate a slow scoring pass; a real thread, not a coroutine
+            return [1.0 for _ in candidates]
+
+        monkeypatch.setattr(recall_module, "batch_cosine_similarity", _slow_batch_cosine_similarity)
+        emb.embed = AsyncMock(return_value=_pack([1.0, 0.0]))
+
+        ticks = 0
+
+        async def _ticker() -> None:
+            nonlocal ticks
+            while True:
+                await asyncio.sleep(0.01)
+                ticks += 1
+
+        ticker_task = asyncio.create_task(_ticker())
+        await recall.retrieve(1, "поиск", exclude_recent_n=0)
+        ticker_task.cancel()
+
+        # If the scoring ran on the event loop instead of a thread, the 0.2s sleep would have
+        # starved the ticker; several ticks getting through proves the loop stayed free.
+        assert ticks >= 5
 
 
 # ── Repository-level tests ─────────────────────────────────────────────────────

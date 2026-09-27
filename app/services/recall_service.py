@@ -17,7 +17,7 @@ import asyncio
 import logging
 
 from app.services.assistant_scope import is_assistant_key
-from app.services.embedding_service import EmbeddingService, cosine_similarity
+from app.services.embedding_service import EmbeddingService, batch_cosine_similarity
 from app.services.memory_service import MemoryService
 
 logger = logging.getLogger(__name__)
@@ -136,13 +136,24 @@ class RecallService:
         # the id of the (exclude_recent_n+1)-th message from the end.
         cutoff_id = self._live_window_cutoff(user_id, exclude_recent_n)
 
-        scored: list[tuple[float, int]] = []
-        for message_id, embedding in pairs:
-            if cutoff_id is not None and message_id >= cutoff_id:
-                continue  # skip live window
-            score = cosine_similarity(query_embedding, embedding)
-            if score >= self.min_score:
-                scored.append((score, message_id))
+        candidates = [
+            (message_id, embedding)
+            for message_id, embedding in pairs
+            if cutoff_id is None or message_id < cutoff_id  # skip live window
+        ]
+        if not candidates:
+            return ""
+
+        # Vectorized (WI-2.6): one batched numpy pass instead of a per-pair Python loop, run off
+        # the event loop so a large contact's history never blocks a chat reply in flight.
+        scores = await asyncio.to_thread(
+            batch_cosine_similarity, query_embedding, [embedding for _, embedding in candidates]
+        )
+        scored: list[tuple[float, int]] = [
+            (score, message_id)
+            for (message_id, _), score in zip(candidates, scores, strict=True)
+            if score >= self.min_score
+        ]
 
         if not scored:
             return ""

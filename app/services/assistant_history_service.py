@@ -20,7 +20,7 @@ from dataclasses import dataclass
 
 from app.models.memory import ConversationMessage
 from app.services.assistant_scope import ensure_assistant_key
-from app.services.embedding_service import EmbeddingService, cosine_similarity
+from app.services.embedding_service import EmbeddingService, batch_cosine_similarity
 from app.services.memory_service import MemoryService
 
 logger = logging.getLogger(__name__)
@@ -123,11 +123,16 @@ class AssistantHistoryService:
             logger.warning("Assistant history search: the embedding model is unavailable")
             return []
 
+        # Vectorized (WI-2.6): one batched numpy pass instead of a per-pair Python loop, run off
+        # the event loop so a large archive never blocks a chat reply in flight.
+        scores = await asyncio.to_thread(
+            batch_cosine_similarity, query_embedding, [embedding for _, embedding in pairs]
+        )
         scored = sorted(
             (
                 (score, message_id)
-                for message_id, embedding in pairs
-                if (score := cosine_similarity(query_embedding, embedding)) >= self.min_score
+                for (message_id, _), score in zip(pairs, scores, strict=True)
+                if score >= self.min_score
             ),
             reverse=True,
         )[: self.top_k]

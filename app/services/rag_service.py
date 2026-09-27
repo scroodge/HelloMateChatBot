@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
+import asyncio
 from datetime import datetime
 
 from app.database.repositories.documents import DocumentRepository
 from app.models.documents import Document, DocumentChunk
-from app.services.embedding_service import EmbeddingService, cosine_similarity
+from app.services.embedding_service import EmbeddingService, batch_cosine_similarity
 
 
 class RAGService:
@@ -62,13 +63,18 @@ class RAGService:
         """Return the most relevant chunks for a query."""
 
         query_embedding = await self.embedding_service.embed(query)
-        chunks = self.repository.list_chunks(user_id)
-        scored: list[tuple[float, str]] = []
-        for chunk in chunks:
-            if chunk.embedding is None:
-                continue
-            score = cosine_similarity(query_embedding, chunk.embedding)
-            scored.append((score, chunk.content))
+        chunks = [c for c in self.repository.list_chunks(user_id) if c.embedding is not None]
+        if not chunks:
+            return ""
+
+        # Vectorized (WI-2.6): one batched numpy pass instead of a per-pair Python loop, run off
+        # the event loop so a large knowledge base never blocks a chat reply in flight.
+        scores = await asyncio.to_thread(
+            batch_cosine_similarity, query_embedding, [c.embedding for c in chunks]
+        )
+        scored: list[tuple[float, str]] = list(
+            zip(scores, [c.content for c in chunks], strict=True)
+        )
         scored.sort(key=lambda item: item[0], reverse=True)
         top_chunks = [content for _, content in scored[: self.top_k]]
         return "\n".join(top_chunks)
