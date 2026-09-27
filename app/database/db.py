@@ -19,6 +19,7 @@ from app.database.repositories.assistant import AssistantProfilesRepositoryImpl
 from app.database.repositories.assistant_action_log import AssistantActionLogRepositoryImpl
 from app.database.repositories.assistant_directives import AssistantDirectivesRepositoryImpl
 from app.database.repositories.assistant_memories import AssistantMemoriesRepositoryImpl
+from app.database.repositories.assistant_task_runs import AssistantTaskRunsRepositoryImpl
 from app.database.repositories.assistant_tasks import AssistantTasksRepositoryImpl
 from app.database.repositories.background_jobs import BackgroundJobsRepositoryImpl
 from app.database.repositories.business import BusinessRepositoryImpl
@@ -81,6 +82,7 @@ class Database:
         self.fact_categories = FactCategoriesRepositoryImpl(self)
         self.assistant_profiles = AssistantProfilesRepositoryImpl(self)
         self.assistant_tasks = AssistantTasksRepositoryImpl(self)
+        self.assistant_task_runs = AssistantTaskRunsRepositoryImpl(self)
         self.assistant_action_log = AssistantActionLogRepositoryImpl(self)
         self.assistant_memories = AssistantMemoriesRepositoryImpl(self)
         self.assistant_directives = AssistantDirectivesRepositoryImpl(self)

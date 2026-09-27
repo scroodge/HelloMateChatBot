@@ -50,6 +50,7 @@ def env(tmp_path):
             settings=settings,
             profile_service=FakeProfiles(),
             clock=clock,
+            runs=db.assistant_task_runs,
         )
         memory = AssistantMemoryService(
             repository=db.assistant_memories,
@@ -66,6 +67,7 @@ def env(tmp_path):
             conversation_memory_service=conversation_memory,
             directive_service=directives,
             action_log=db.assistant_action_log,
+            task_runs=db.assistant_task_runs,
         )
         yield data_service, assistant, tasks, memory, directives, conversation_memory, db
 
@@ -91,12 +93,14 @@ async def test_export_includes_every_kind_of_data(env) -> None:
     db.assistant_action_log.add(
         owner_id=OWNER, run_id="r1", kind="task", action_type="send", outcome="executed", now=NOW
     )
+    recurring = tasks.create(OWNER, "зарядка", local(2026, 9, 27, 9, 0), False, "daily", "command")
+    tasks.complete(OWNER, recurring.id)
 
     payload = data_service.export(OWNER)
 
     assert payload["owner_id"] == OWNER
     assert [p["name"] for p in payload["profiles"]] == ["english"]
-    assert [t["title"] for t in payload["tasks"]] == ["Позвонить маме"]
+    assert [t["title"] for t in payload["tasks"]] == ["Позвонить маме", "зарядка"]
     assert [m["content"] for m in payload["memories"]["items"]] == ["Дочь зовут Варя"]
     assert payload["directives"]["english"][0]["content"] == "Отвечай кратко"
     assert [m["content"] for m in payload["conversation_history"]["english"]["messages"]] == [
@@ -104,6 +108,8 @@ async def test_export_includes_every_kind_of_data(env) -> None:
         "привет!",
     ]
     assert len(payload["action_log"]["items"]) == 1
+    assert len(payload["task_runs"]["items"]) == 1
+    assert payload["task_runs"]["items"][0]["status"] == "done"
     assert "exported_at" in payload
 
 
@@ -113,6 +119,7 @@ def test_export_with_nothing_stored_is_still_valid_and_empty(env) -> None:
     payload = data_service.export(OWNER)
     assert payload["tasks"] == [] and payload["memories"]["items"] == []
     assert payload["action_log"]["items"] == []
+    assert payload["task_runs"]["items"] == []
 
 
 @pytest.mark.asyncio
@@ -138,9 +145,14 @@ def test_export_never_sees_another_owners_data(env) -> None:
     other_profile = assistant.create_or_update(OTHER, "english", "persona")
     tasks.create(OTHER, "чужая задача", local(2026, 9, 28, 9, 0), False, None, "command")
     conversation_memory.record_user_message(assistant.memory_key(other_profile.id), "чужой текст")
+    recurring = tasks.create(
+        OTHER, "чужая зарядка", local(2026, 9, 28, 9, 0), False, "daily", "command"
+    )
+    tasks.complete(OTHER, recurring.id)
 
     payload = data_service.export(OWNER)
     assert payload["tasks"] == []
+    assert payload["task_runs"]["items"] == []
     assert payload["conversation_history"] == {"english": {"messages": [], "truncated": False}}
 
 
@@ -159,20 +171,24 @@ async def test_wipe_clears_everything_but_keeps_the_profile(env) -> None:
     db.assistant_action_log.add(
         owner_id=OWNER, run_id="r1", kind="task", action_type="send", outcome="executed", now=NOW
     )
+    recurring = tasks.create(OWNER, "зарядка", local(2026, 9, 27, 9, 0), False, "daily", "command")
+    tasks.complete(OWNER, recurring.id)
 
     summary = data_service.wipe(OWNER)
 
-    assert (summary.tasks, summary.memories, summary.directives, summary.action_log) == (
-        1,
-        1,
-        1,
-        1,
-    )
+    assert (
+        summary.tasks,
+        summary.memories,
+        summary.directives,
+        summary.action_log,
+        summary.task_runs,
+    ) == (2, 1, 1, 1, 1)
     assert summary.profiles_reset == 1
     assert tasks.list_tasks(OWNER, include_closed=True) == []
     assert memory.list_memories(OWNER) == []
     assert directives.list_for_profile(OWNER, profile_id) == []
     assert db.assistant_action_log.list_for_owner(OWNER) == []
+    assert db.assistant_task_runs.list_for_owner(OWNER) == []
     assert conversation_memory.recent_messages(key) == []
     # The profile itself survives: name and persona are not part of a wipe.
     assert [p.name for p in assistant.list_profiles(OWNER)] == ["english"]
@@ -202,15 +218,23 @@ async def test_wipe_leaves_another_owners_assistant_data_intact(env) -> None:
     directives.add(OTHER, other_profile.id, "чужая директива")
     other_key = assistant.memory_key(other_profile.id)
     conversation_memory.record_user_message(other_key, "чужой текст")
+    other_recurring = tasks.create(
+        OTHER, "чужая зарядка", local(2026, 9, 27, 9, 0), False, "daily", "command"
+    )
+    tasks.complete(OTHER, other_recurring.id)
 
     data_service.wipe(OWNER)
 
-    assert [t.title for t in tasks.list_tasks(OTHER, include_closed=True)] == ["чужая задача"]
+    assert [t.title for t in tasks.list_tasks(OTHER, include_closed=True)] == [
+        "чужая задача",
+        "чужая зарядка",
+    ]
     assert [m.content for m in memory.list_memories(OTHER)] == ["чужой факт"]
     assert [d.content for d in directives.list_for_profile(OTHER, other_profile.id)] == [
         "чужая директива"
     ]
     assert [m.content for m in conversation_memory.recent_messages(other_key)] == ["чужой текст"]
+    assert len(tasks.run_history(OTHER, other_recurring.id)[1]) == 1
 
 
 def test_wipe_leaves_contact_data_intact(env) -> None:

@@ -189,6 +189,7 @@ def create_api_app(config: Config, database: Database, processing_status_service
         repository=database.assistant_tasks,
         settings=assistant_settings,
         profile_service=profile_service,
+        runs=database.assistant_task_runs,
     )
     assistant_pause_service = AssistantPauseService(
         settings=assistant_settings,

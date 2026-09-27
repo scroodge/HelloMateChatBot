@@ -1,9 +1,9 @@
-"""Retention for the assistant action log (WI-3.10): prune entries past a configurable age.
+"""Retention for the assistant action log and task-run history (WI-3.10, WI-3.12).
 
 Global, not per-owner: an operational housekeeping policy, not something one owner tunes for
 themselves, so it lives in the plain global ``bot_settings`` key/value store rather than
-``AssistantSettings``. Task-run pruning ("finished task runs" in the original plan) waits for
-WI-3.12, which does not exist yet — there is nothing of that kind to prune today.
+``AssistantSettings``. Both logs share one retention window; a task run is smaller and rarer
+than an action-log row, so a separate setting would be one more number nobody would tune.
 """
 
 from __future__ import annotations
@@ -28,10 +28,12 @@ class AssistantRetentionService:
         action_log: Any,
         settings_service: SettingsService,
         clock: Clock | None = None,
+        task_runs: Any | None = None,
     ) -> None:
         self.action_log = action_log
         self.settings_service = settings_service
         self.clock = clock or SystemClock()
+        self.task_runs = task_runs
 
     @property
     def retention_days(self) -> int:
@@ -45,7 +47,10 @@ class AssistantRetentionService:
         return days if days > 0 else DEFAULT_RETENTION_DAYS
 
     def prune(self) -> int:
-        """Delete action-log entries older than the configured age. Returns the count removed."""
+        """Delete action-log entries and task runs older than the configured age.
+
+        Returns the total count removed across both.
+        """
 
         cutoff = self.clock.now() - timedelta(days=self.retention_days)
         deleted = self.action_log.delete_older_than(cutoff)
@@ -56,4 +61,14 @@ class AssistantRetentionService:
                 "y" if deleted == 1 else "ies",
                 self.retention_days,
             )
+        if self.task_runs is not None:
+            deleted_runs = self.task_runs.delete_older_than(cutoff)
+            if deleted_runs:
+                logger.info(
+                    "Assistant retention: pruned %d task run%s older than %d days",
+                    deleted_runs,
+                    "" if deleted_runs == 1 else "s",
+                    self.retention_days,
+                )
+            deleted += deleted_runs
         return deleted

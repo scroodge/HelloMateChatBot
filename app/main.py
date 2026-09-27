@@ -253,6 +253,7 @@ def build_application(config: Config, database: Database, processing_status_serv
         settings=assistant_settings,
         profile_service=profile_service,
         clock=assistant_clock,
+        runs=database.assistant_task_runs,
     )
     assistant_task_capture = AssistantTaskCapture(
         store=TaskCaptureStore(assistant_clock),
@@ -294,11 +295,13 @@ def build_application(config: Config, database: Database, processing_status_serv
         conversation_memory_service=memory_service,
         directive_service=assistant_directive_service,
         action_log=database.assistant_action_log,
+        task_runs=database.assistant_task_runs,
     )
     assistant_retention_service = AssistantRetentionService(
         action_log=database.assistant_action_log,
         settings_service=settings_service,
         clock=assistant_clock,
+        task_runs=database.assistant_task_runs,
     )
     assistant_reembed_service = AssistantReembedService(
         memory_repository=memory_service.repository,

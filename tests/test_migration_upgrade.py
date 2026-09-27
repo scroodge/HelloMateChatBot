@@ -30,6 +30,7 @@ from app.database.schema import (
     assistant_directives,
     assistant_memories,
     assistant_profiles,
+    assistant_task_runs,
     assistant_tasks,
     conversation_message_embeddings,
     conversation_messages,
@@ -103,7 +104,13 @@ def test_assistant_tasks_migration_keeps_existing_rows(tmp_path: Path) -> None:
     upgrade_from(
         url,
         "99aabbccdde0",
-        ["assistant_tasks", "assistant_action_log", "assistant_memories", "assistant_directives"],
+        [
+            "assistant_tasks",
+            "assistant_action_log",
+            "assistant_memories",
+            "assistant_directives",
+            "assistant_task_runs",
+        ],
         seed,
         **_SCOPE_ROLLBACK,
     )
@@ -157,7 +164,12 @@ def test_action_log_migration_keeps_existing_tasks(tmp_path: Path) -> None:
     upgrade_from(
         url,
         "aabbccddeef1",
-        ["assistant_action_log", "assistant_memories", "assistant_directives"],
+        [
+            "assistant_action_log",
+            "assistant_memories",
+            "assistant_directives",
+            "assistant_task_runs",
+        ],
         seed,
         **_SCOPE_ROLLBACK,
     )
@@ -193,7 +205,11 @@ def test_assistant_memories_migration_keeps_existing_rows(tmp_path: Path) -> Non
         )
 
     upgrade_from(
-        url, "bbccddeeff02", ["assistant_memories", "assistant_directives"], seed, **_SCOPE_ROLLBACK
+        url,
+        "bbccddeeff02",
+        ["assistant_memories", "assistant_directives", "assistant_task_runs"],
+        seed,
+        **_SCOPE_ROLLBACK,
     )
 
     engine = create_engine(url)
@@ -250,8 +266,10 @@ def test_conversation_scope_migration_backfills_from_the_sign_of_user_id(tmp_pat
     old_meta.create_all(engine)
     metadata.create_all(engine)  # everything else, at the shape of ccddeeff0003 (unaffected)
     with engine.begin() as conn:
-        # assistant_directives arrives in a later revision (ee11223344ff) than this test targets.
+        # assistant_directives and assistant_task_runs arrive in later revisions than this test
+        # targets (ee11223344ff and 16dbf43cff97 respectively).
         conn.exec_driver_sql("DROP TABLE assistant_directives")
+        conn.exec_driver_sql("DROP TABLE assistant_task_runs")
 
     contact_id, assistant_id = 555000001, -(10_000_000_000_000 + 7)
     with engine.begin() as conn:
@@ -352,7 +370,7 @@ def test_assistant_directives_migration_keeps_existing_rows(tmp_path: Path) -> N
     upgrade_from(
         url,
         "dd0011223344",
-        ["assistant_directives"],
+        ["assistant_directives", "assistant_task_runs"],
         seed,
         drop_columns={"conversation_message_embeddings": ("embedding_model", "embedding_dim")},
     )
@@ -403,7 +421,7 @@ def test_embedding_provenance_migration_keeps_existing_vectors(tmp_path: Path) -
     upgrade_from(
         url,
         "ee11223344ff",
-        ["assistant_directives"],
+        ["assistant_directives", "assistant_task_runs"],
         seed,
         drop_columns={"conversation_message_embeddings": ("embedding_model", "embedding_dim")},
     )
@@ -421,4 +439,53 @@ def test_embedding_provenance_migration_keeps_existing_vectors(tmp_path: Path) -
             )
         ).one()
         assert (row.embedding_model, row.embedding_dim) == (None, None)  # legacy row: unknown
+    engine.dispose()
+
+
+def test_assistant_task_runs_migration_keeps_existing_tasks(tmp_path: Path) -> None:
+    """WI-3.12: the task-run-history revision, applied on top of a database with a real task."""
+
+    url = f"sqlite:///{tmp_path / 'upgrade_task_runs.db'}"
+
+    def seed(conn) -> None:
+        conn.execute(
+            insert(assistant_tasks).values(
+                owner_id=100000001,
+                title="существующая задача",
+                status="open",
+                attempts=0,
+                failure_count=0,
+                source="command",
+                created_at="2026-06-01T12:00:00+00:00",
+                updated_at="2026-06-01T12:00:00+00:00",
+            )
+        )
+
+    upgrade_from(
+        url,
+        "ff2233445566",
+        ["assistant_task_runs"],
+        seed,
+    )
+
+    engine = create_engine(url)
+    inspector = inspect(engine)
+    assert "assistant_task_runs" in inspector.get_table_names()
+    columns = {c["name"] for c in inspector.get_columns("assistant_task_runs")}
+    assert columns == {c.name for c in assistant_task_runs.columns}
+    indexes = {i["name"] for i in inspector.get_indexes("assistant_task_runs")}
+    assert {"idx_assistant_task_runs_task", "idx_assistant_task_runs_owner_created"} <= indexes
+
+    with engine.connect() as conn:
+        assert conn.execute(select(assistant_tasks.c.title)).scalar_one() == "существующая задача"
+        conn.execute(
+            insert(assistant_task_runs).values(
+                task_id=1,
+                owner_id=10_000_000_000_001,  # beyond int4, as Telegram ids may be
+                due_at="2026-09-25T06:00:00+00:00",
+                status="done",
+                completed_at="2026-09-25T06:05:00+00:00",
+                created_at="2026-09-25T06:05:00+00:00",
+            )
+        )
     engine.dispose()

@@ -116,6 +116,7 @@ def env(tmp_path: Path):
             settings=settings,
             profile_service=FakeProfiles(),
             clock=clock,
+            runs=db.assistant_task_runs,
         )
         notifier = FakeNotifier()
         followups: list = []
@@ -238,6 +239,34 @@ async def test_a_recurring_task_that_gave_up_rolls_forward_at_its_next_occurrenc
     await env.tick()
     assert len(env.notifier.sent) == 2 and "Напоминание" in env.notifier.texts[-1]
     assert ("UpdateTask", "executed") in env.log()
+
+
+@pytest.mark.asyncio
+async def test_a_recurring_task_that_gave_up_logs_a_missed_run(env) -> None:
+    """WI-3.12: giving up on one occurrence is otherwise lost once the series rolls past it."""
+
+    task = env.add(local(2026, 9, 25, 9, 0), "зарядка", recurrence="daily")
+    env.db.assistant_tasks.update_where(task.id, {}, {"attempts": 2}, now=NOW)
+    await env.tick()  # third and last message: gives up on the 2026-09-25 09:00 occurrence
+
+    stats, recent = env.tasks.run_history(OWNER, task.id)
+    assert stats == {"done": 0, "missed": 1}
+    (run,) = recent
+    assert run.status == "missed"
+    assert run.due_at == local(2026, 9, 25, 9, 0)
+    assert run.completed_at == NOW  # the give-up instant
+
+
+@pytest.mark.asyncio
+async def test_a_one_off_task_that_gave_up_logs_no_run(env) -> None:
+    """A one-off task never rolls forward: its own row keeps gave_up_at, no run is needed."""
+
+    task = env.add(DUE)
+    for _ in range(3):
+        await env.tick()
+        env.advance(minutes=30)
+    assert env.get(task).gave_up_at is not None
+    assert env.tasks.run_history(OWNER, task.id) == ({"done": 0, "missed": 0}, [])
 
 
 # -- failed sends ------------------------------------------------------------------------

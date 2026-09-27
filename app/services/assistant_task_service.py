@@ -17,8 +17,10 @@ from datetime import UTC, datetime, time, timedelta
 from typing import TYPE_CHECKING, Protocol
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
+from app.database.repositories.assistant_task_runs import AssistantTaskRunsRepository
 from app.database.repositories.assistant_tasks import AssistantTasksRepository
 from app.models.assistant_task import TASK_SOURCES, AssistantTask
+from app.models.assistant_task_run import AssistantTaskRun
 from app.services.assistant_settings import AssistantSettings, Clock, SystemClock
 from app.services.assistant_time_grammar import local_to_utc
 
@@ -92,11 +94,13 @@ class AssistantTaskService:
         settings: AssistantSettings,
         profile_service: ProfileService | _TimezoneSource,
         clock: Clock | None = None,
+        runs: AssistantTaskRunsRepository | None = None,
     ) -> None:
         self.repository = repository
         self.settings = settings
         self.profile_service = profile_service
         self.clock = clock or SystemClock()
+        self.runs = runs
         self._warned_zones: set[str] = set()
 
     # ------------------------------------------------------------------
@@ -201,6 +205,17 @@ class AssistantTaskService:
         statuses = None if include_closed else ("open",)
         return self.repository.list_for_owner(owner_id, statuses=statuses)
 
+    def run_history(
+        self, owner_id: int, task_id: int
+    ) -> tuple[dict[str, int], list[AssistantTaskRun]]:
+        """WI-3.12: (done/missed counts, most recent runs) for a recurring task's series."""
+
+        if self.runs is None:
+            return {"done": 0, "missed": 0}, []
+        stats = self.runs.stats_for_task(owner_id, task_id)
+        recent = self.runs.list_for_task(owner_id, task_id, limit=10)
+        return stats, recent
+
     # ------------------------------------------------------------------
     # Transitions. Each returns True when a row changed, False for "already changed".
     # ------------------------------------------------------------------
@@ -251,11 +266,20 @@ class AssistantTaskService:
             zone = self.owner_zone(owner_id)
             at = task.due_at.astimezone(zone).timetz().replace(tzinfo=None)
             following = next_occurrence(task.recurrence, max(now, task.due_at), at, zone)
-            return self._apply(
+            changed = self._apply(
                 owner_id,
                 task_id,
                 {"due_at": following, "next_check_at": following, **_RESET},
             )
+            if changed and self.runs is not None:
+                self.runs.add(
+                    task_id=task_id,
+                    owner_id=owner_id,
+                    due_at=task.due_at,
+                    status="done",
+                    completed_at=now,
+                )
+            return changed
         return self._apply(
             owner_id,
             task_id,

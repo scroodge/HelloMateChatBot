@@ -260,5 +260,6 @@ async def _wipe_command(
         f"Воспоминаний удалено: {summary.memories}\n"
         f"Директив удалено: {summary.directives}\n"
         f"Записей журнала удалено: {summary.action_log}\n"
+        f"Записей истории задач удалено: {summary.task_runs}\n"
         f"История переписки очищена в профилях: {summary.profiles_reset}"
     )

@@ -25,7 +25,10 @@ def env(tmp_path):
         settings_service = SettingsService(db.settings, "ru", 9)
         clock = FakeClock(NOW)
         service = AssistantRetentionService(
-            action_log=db.assistant_action_log, settings_service=settings_service, clock=clock
+            action_log=db.assistant_action_log,
+            settings_service=settings_service,
+            clock=clock,
+            task_runs=db.assistant_task_runs,
         )
         yield service, settings_service, clock, db
 
@@ -84,3 +87,57 @@ def test_prune_with_nothing_old_enough_does_nothing(env) -> None:
     add_entry(db, owner_id=OWNER, now=NOW)
     assert service.prune() == 0
     assert len(db.assistant_action_log.list_for_owner(OWNER)) == 1
+
+
+# -- task runs (WI-3.12) -----------------------------------------------------------------
+
+
+def test_prune_also_removes_task_runs_older_than_the_cutoff(env) -> None:
+    service, settings_service, _, db = env
+    settings_service.set_bot_setting(RETENTION_DAYS_SETTING, "30")
+    db.assistant_task_runs.add(
+        task_id=1,
+        owner_id=OWNER,
+        due_at=NOW - timedelta(days=31),
+        status="done",
+        completed_at=NOW - timedelta(days=31),
+    )
+    db.assistant_task_runs.add(
+        task_id=1,
+        owner_id=OWNER,
+        due_at=NOW - timedelta(days=29),
+        status="done",
+        completed_at=NOW - timedelta(days=29),
+    )
+    assert service.prune() == 1
+    assert len(db.assistant_task_runs.list_for_task(OWNER, 1)) == 1
+
+
+def test_prune_sums_action_log_and_task_run_counts(env) -> None:
+    service, settings_service, _, db = env
+    settings_service.set_bot_setting(RETENTION_DAYS_SETTING, "30")
+    add_entry(db, owner_id=OWNER, now=NOW - timedelta(days=100))
+    db.assistant_task_runs.add(
+        task_id=1,
+        owner_id=OWNER,
+        due_at=NOW - timedelta(days=100),
+        status="done",
+        completed_at=NOW - timedelta(days=100),
+    )
+    assert service.prune() == 2
+
+
+def test_prune_without_a_task_runs_repository_only_prunes_the_action_log(env) -> None:
+    service, settings_service, clock, db = env
+    settings_service.set_bot_setting(RETENTION_DAYS_SETTING, "30")
+    service.task_runs = None  # matches a caller that never wired one in (backward compatible)
+    add_entry(db, owner_id=OWNER, now=NOW - timedelta(days=100))
+    db.assistant_task_runs.add(
+        task_id=1,
+        owner_id=OWNER,
+        due_at=NOW - timedelta(days=100),
+        status="done",
+        completed_at=NOW - timedelta(days=100),
+    )
+    assert service.prune() == 1  # the action-log entry only
+    assert len(db.assistant_task_runs.list_for_task(OWNER, 1)) == 1  # untouched

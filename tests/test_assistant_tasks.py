@@ -58,6 +58,7 @@ def env(tmp_path: Path):
             settings=AssistantSettings(settings_service),
             profile_service=profiles,
             clock=clock,
+            runs=db.assistant_task_runs,
         )
         yield service, clock, profiles, db
 
@@ -272,6 +273,53 @@ def test_daily_task_rolls_forward_in_place(env) -> None:
     assert rolled.due_at == rolled.next_check_at == utc(2026, 6, 2, 6, 0)
     assert rolled.attempts == 0
     assert len(service.list_tasks(OWNER)) == 1  # updated in place, no new row
+
+
+# -- run history (WI-3.12) --------------------------------------------------------------
+
+
+def test_completing_a_recurring_task_logs_a_done_run(env) -> None:
+    service, clock, _, db = env
+    task = service.create(OWNER, "Зарядка", utc(2026, 6, 1, 6, 0), False, "daily", "command")
+    clock.set(utc(2026, 6, 1, 6, 30))
+    assert service.complete(OWNER, task.id) is True
+
+    stats, recent = service.run_history(OWNER, task.id)
+    assert stats == {"done": 1, "missed": 0}
+    assert len(recent) == 1
+    (run,) = recent
+    assert run.status == "done"
+    assert run.due_at == utc(2026, 6, 1, 6, 0)  # the occurrence that just closed
+    assert run.completed_at == utc(2026, 6, 1, 6, 30)
+    # owner isolation
+    assert service.run_history(OTHER, task.id) == ({"done": 0, "missed": 0}, [])
+
+
+def test_completing_a_one_off_task_logs_no_run(env) -> None:
+    """A one-off task's own row already keeps completed_at permanently; no run is needed."""
+
+    service, clock, _, _ = env
+    task = service.create(OWNER, "Купить хлеб", utc(2026, 6, 2, 9, 0), False, None, "command")
+    service.complete(OWNER, task.id)
+    assert service.run_history(OWNER, task.id) == ({"done": 0, "missed": 0}, [])
+
+
+def test_run_history_with_no_repository_configured_is_empty(tmp_path: Path) -> None:
+    """The ``runs`` param is optional; omitting it must not break complete()."""
+
+    with Database(f"sqlite:///{tmp_path / 'no_runs.db'}") as db:
+        settings_service = SettingsService(
+            db.settings, default_language="ru", default_greeting_hour=9
+        )
+        service = AssistantTaskService(
+            repository=db.assistant_tasks,
+            settings=AssistantSettings(settings_service),
+            profile_service=FakeProfiles(),
+            clock=FakeClock(utc(2026, 6, 1, 6, 0)),
+        )
+        task = service.create(OWNER, "Зарядка", utc(2026, 6, 1, 6, 0), False, "daily", "command")
+        assert service.complete(OWNER, task.id) is True  # never raises without a runs repository
+        assert service.run_history(OWNER, task.id) == ({"done": 0, "missed": 0}, [])
 
 
 def test_recurring_done_early_skips_to_the_occurrence_after_due(env) -> None:

@@ -539,6 +539,23 @@ assistant_directives = Table(
     Index("idx_assistant_directives_owner_profile", "owner_id", "profile_id"),
 )
 
+# One closed occurrence of a recurring task (WI-3.12): the row it descends from rolls forward in
+# place on each "done", so this is the only durable record of past occurrences. One-off tasks are
+# not logged here (their own row already keeps completed_at/gave_up_at permanently).
+assistant_task_runs = Table(
+    "assistant_task_runs",
+    metadata,
+    Column("id", Integer, primary_key=True, autoincrement=True),
+    Column("task_id", Integer, nullable=False),
+    Column("owner_id", BigInteger, nullable=False),
+    Column("due_at", Text, nullable=False),
+    Column("status", Text, nullable=False),
+    Column("completed_at", Text, nullable=False),
+    Column("created_at", Text, nullable=False),
+    Index("idx_assistant_task_runs_task", "task_id"),
+    Index("idx_assistant_task_runs_owner_created", "owner_id", "created_at"),
+)
+
 fact_categories = Table(
     "fact_categories",
     metadata,

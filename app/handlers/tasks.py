@@ -186,7 +186,7 @@ async def task_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
         return
 
     task_id, rest = _split_id(arg)
-    if sub not in ("done", "drop", "snooze", "edit", "reopen") or task_id is None:
+    if sub not in ("done", "drop", "snooze", "edit", "reopen", "history") or task_id is None:
         await message.reply_text(translate("task_usage", lang))
         return
     task = tasks.get(owner_id, task_id)
@@ -194,7 +194,9 @@ async def task_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
         await message.reply_text(translate("task_not_found", lang, id=task_id))
         return
 
-    if sub == "done":
+    if sub == "history":
+        await message.reply_text(_task_history_text(tasks, capture, owner_id, task, lang))
+    elif sub == "done":
         changed = tasks.complete(owner_id, task_id)
         key = "task_done_ok" if changed else "task_already_changed"
         await message.reply_text(translate(key, lang, id=task_id, title=task.title))
@@ -298,6 +300,34 @@ def _task_list_text(
         lines.append(marker + line)
     if len(listed) > MAX_LIST_LINES:
         lines.append(translate("task_list_more", lang, count=len(listed) - MAX_LIST_LINES))
+    return "\n".join(lines)
+
+
+def _task_history_text(
+    tasks: AssistantTaskService,
+    capture: AssistantTaskCapture,
+    owner_id: int,
+    task: AssistantTask,
+    lang: str,
+) -> str:
+    """The text of ``/task history <id>`` (WI-3.12): done/missed counts and recent occurrences."""
+
+    stats, recent = tasks.run_history(owner_id, task.id)
+    if not recent:
+        return translate("task_history_empty", lang, id=task.id, title=task.title)
+    lines = [
+        translate(
+            "task_history_header",
+            lang,
+            title=task.title,
+            done=stats["done"],
+            missed=stats["missed"],
+        )
+    ]
+    for run in recent:
+        when = capture.format_due(owner_id, run.due_at, lang)
+        key = "task_history_line_done" if run.status == "done" else "task_history_line_missed"
+        lines.append(translate(key, lang, when=when))
     return "\n".join(lines)
 
 

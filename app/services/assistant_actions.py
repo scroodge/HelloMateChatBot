@@ -415,6 +415,17 @@ class ActionExecutor:
                 continue
             if rows == 0:  # the owner acted (or the lease was lost): nothing changes
                 self._log(ctx, "NotifyOwner", "suppressed:lease_lost", task_id=task.id)
+            elif "gave_up_at" in values and task.recurrence and task.due_at is not None:
+                # WI-3.12: giving up on one occurrence of a recurring task would otherwise leave
+                # no trace once the series later rolls past it; log the miss for the history/stats.
+                if self.tasks.runs is not None:
+                    self.tasks.runs.add(
+                        task_id=task.id,
+                        owner_id=task.owner_id,
+                        due_at=task.due_at,
+                        status="missed",
+                        completed_at=values["gave_up_at"],  # type: ignore[arg-type]
+                    )
             return
         # Still locked: the lease expires by itself and the task is selected again (one
         # duplicate at worst). A locked confirmation is never a failed send.

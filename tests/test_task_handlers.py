@@ -69,6 +69,7 @@ def env(tmp_path: Path):
             settings=settings,
             profile_service=FakeProfiles(),
             clock=clock,
+            runs=db.assistant_task_runs,
         )
         capture = AssistantTaskCapture(
             store=TaskCaptureStore(clock), tasks=tasks, settings=settings
@@ -391,6 +392,39 @@ async def test_task_reopen_command_undoes_done_or_drop(env) -> None:
     missing = make_update(OWNER, "/task reopen 999999")
     await task_handlers.task_command(missing, context)
     assert "не найдена" in reply_of(missing)[0]
+
+
+@pytest.mark.asyncio
+async def test_task_history_shows_done_and_missed_occurrences(env) -> None:
+    context, tasks, _, clock = env
+    task = tasks.create(OWNER, "зарядка", local(2026, 9, 25, 9, 0), False, "daily", "command")
+    tasks.complete(OWNER, task.id)  # closes the 2026-09-25 09:00 occurrence as "done"
+
+    update = make_update(OWNER, f"/task history {task.id}")
+    await task_handlers.task_command(update, context)
+    text = reply_of(update)[0]
+    assert "выполнено 1, пропущено 0" in text
+    assert "✅" in text
+
+
+@pytest.mark.asyncio
+async def test_task_history_is_empty_for_a_one_off_task(env) -> None:
+    context, tasks, _, _ = env
+    task_id = await add_task(context)
+    update = make_update(OWNER, f"/task history {task_id}")
+    await task_handlers.task_command(update, context)
+    assert "пока нет истории" in reply_of(update)[0]
+
+
+@pytest.mark.asyncio
+async def test_task_history_respects_owner_isolation(env) -> None:
+    context, tasks, _, _ = env
+    task = tasks.create(OWNER, "зарядка", local(2026, 9, 25, 9, 0), False, "daily", "command")
+    tasks.complete(OWNER, task.id)
+
+    update = make_update(SECOND_ADMIN, f"/task history {task.id}")
+    await task_handlers.task_command(update, context)
+    assert "не найдена" in reply_of(update)[0]
 
 
 @pytest.mark.asyncio
