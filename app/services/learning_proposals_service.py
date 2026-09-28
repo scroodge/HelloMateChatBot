@@ -40,6 +40,36 @@ class LearningProposalsService:
     def list_reviewable(self) -> list[LearningProposal]:
         return self.repository.list_reviewable()
 
+    def propose_fact_correction_if_new(
+        self, user_id: int, key: str, existing_value: str, rejected_value: str
+    ) -> LearningProposal | None:
+        """WI-1.5 fast-follow: surface a suppressed conflicting fact write for owner review.
+
+        An auto-extraction that conflicted with an owner-confirmed fact is not silently lost
+        (see ``ContactFactsService.set_fact``'s "protected" outcome) nor silently applied; it
+        becomes a ``fact_correction`` proposal the owner can approve or reject in the Mini App.
+        Returns ``None`` (no new proposal) if one for this exact owner/key is already pending,
+        so a recurring conflict does not spam the review queue with duplicates.
+        """
+        already_pending = any(
+            proposal.status == "pending"
+            and proposal.kind == "fact_correction"
+            and proposal.user_id == user_id
+            and proposal.payload.get("key") == key
+            for proposal in self.repository.list_reviewable()
+        )
+        if already_pending:
+            return None
+        try:
+            return self.propose(
+                user_id,
+                "fact_correction",
+                {"key": key, "value": rejected_value},
+                {"reason": f"Текущее значение подтверждено владельцем: {existing_value}"},
+            )
+        except ValueError:
+            return None
+
     async def approve(self, proposal_id: int) -> bool:
         proposal = self.repository.get(proposal_id)
         if proposal is None or proposal.status != "pending":

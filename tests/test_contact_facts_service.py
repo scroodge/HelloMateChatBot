@@ -376,6 +376,36 @@ async def test_extraction_protects_an_owner_confirmed_fact_end_to_end(tmp_path) 
         assert svc.facts_as_dict(1)["city"] == "Минск"
 
 
+@pytest.mark.asyncio
+async def test_extraction_calls_on_protected_with_the_conflicting_values(tmp_path) -> None:
+    """WI-1.5 fast-follow: a protected write is reported, not just silently dropped."""
+
+    svc, memory, _llm, db = _make(tmp_path, interval=1, llm_return={"city": "Москва"})
+    calls: list[tuple[int, str, str, str]] = []
+    svc.on_protected = lambda user_id, key, existing, rejected: calls.append(
+        (user_id, key, existing, rejected)
+    )
+    with db:
+        await svc.set_fact(1, "city", "Минск", owner_confirmed=True)
+        memory.record_user_message(1, "Кстати, я переехала")
+        await svc.maybe_extract(1)
+
+    assert calls == [(1, "city", "Минск", "Москва")]
+
+
+@pytest.mark.asyncio
+async def test_a_failing_on_protected_callback_never_breaks_extraction(tmp_path) -> None:
+    svc, memory, _llm, db = _make(tmp_path, interval=1, llm_return={"city": "Москва"})
+    svc.on_protected = MagicMock(side_effect=RuntimeError("proposals db down"))
+    with db:
+        await svc.set_fact(1, "city", "Минск", owner_confirmed=True)
+        memory.record_user_message(1, "Кстати, я переехала")
+        await svc.maybe_extract(1)  # must not raise
+
+        assert svc.facts_as_dict(1)["city"] == "Минск"  # protection itself still applied
+        assert db.facts.get_meta(1) is not None  # the watermark still advanced
+
+
 # ---------------------------------------------------------------------------
 # Multi-valued facts
 # ---------------------------------------------------------------------------

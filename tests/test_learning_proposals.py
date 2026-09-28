@@ -80,3 +80,56 @@ async def test_fact_proposal_marks_the_fact_as_owner_confirmed(tmp_path) -> None
         assert await service.approve(proposal.id) is True
 
     facts_service.set_fact.assert_called_once_with(42, "city", "Минск", owner_confirmed=True)
+
+
+# ---------------------------------------------------------------------------
+# propose_fact_correction_if_new (WI-1.5 fast-follow): surfacing a "protected"
+# conflict as a reviewable proposal instead of silently dropping it.
+# ---------------------------------------------------------------------------
+
+
+def test_protected_conflict_creates_a_pending_fact_correction(tmp_path) -> None:
+    database, service, _ = _make_service(tmp_path)
+    with database:
+        proposal = service.propose_fact_correction_if_new(42, "city", "Минск", "Москва")
+
+    assert proposal is not None
+    assert proposal.kind == "fact_correction"
+    assert proposal.payload == {"key": "city", "value": "Москва"}
+    assert proposal.status == "pending"
+    assert "Минск" in next(iter(proposal.evidence.values()))
+
+
+def test_a_second_conflict_for_the_same_key_is_not_duplicated(tmp_path) -> None:
+    database, service, _ = _make_service(tmp_path)
+    with database:
+        first = service.propose_fact_correction_if_new(42, "city", "Минск", "Москва")
+        second = service.propose_fact_correction_if_new(42, "city", "Минск", "Гродно")
+
+        assert first is not None
+        assert second is None  # a pending proposal for this owner/key already exists
+        assert len(service.list_reviewable()) == 1
+
+
+def test_a_new_conflict_is_proposed_again_once_the_first_is_resolved(tmp_path) -> None:
+    database, service, _ = _make_service(tmp_path)
+    with database:
+        first = service.propose_fact_correction_if_new(42, "city", "Минск", "Москва")
+        service.reject(first.id)
+
+        second = service.propose_fact_correction_if_new(42, "city", "Минск", "Гродно")
+
+        assert second is not None
+
+
+def test_conflicts_for_different_keys_or_owners_do_not_collide(tmp_path) -> None:
+    database, service, _ = _make_service(tmp_path)
+    with database:
+        by_key = service.propose_fact_correction_if_new(42, "city", "Минск", "Москва")
+        other_key = service.propose_fact_correction_if_new(42, "occupation", "врач", "юрист")
+        other_owner = service.propose_fact_correction_if_new(43, "city", "Минск", "Москва")
+
+        assert by_key is not None
+        assert other_key is not None
+        assert other_owner is not None
+        assert len(service.list_reviewable()) == 3

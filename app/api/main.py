@@ -116,6 +116,7 @@ def create_api_app(config: Config, database: Database, processing_status_service
     learning_proposals_service = LearningProposalsService(
         database.learning_proposals, examples_service, facts_service
     )
+    facts_service.on_protected = learning_proposals_service.propose_fact_correction_if_new
     candidate_evaluation_service = CandidateEvaluationService(
         settings_service, config, database.background_jobs
     )

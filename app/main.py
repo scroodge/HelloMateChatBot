@@ -233,6 +233,7 @@ def build_application(config: Config, database: Database, processing_status_serv
     learning_proposals_service = LearningProposalsService(
         database.learning_proposals, examples_service, facts_service
     )
+    facts_service.on_protected = learning_proposals_service.propose_fact_correction_if_new
     suggestions_service = SuggestionsService(database.suggestions, database.feedback)
     owner_reply_pairing_service = OwnerReplyPairingService(
         database.owner_reply_pairs,

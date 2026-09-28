@@ -15,6 +15,7 @@ import asyncio
 import json
 import logging
 import re
+from collections.abc import Callable
 
 from app.database.repositories.facts import ContactFactsRepository
 from app.models.facts import ContactFact
@@ -286,6 +287,7 @@ class ContactFactsService:
         enabled: bool,
         categories_service=None,
         embedding_service: EmbeddingService | None = None,
+        on_protected: Callable[[int, str, str, str], object] | None = None,
     ) -> None:
         self.repository = repository
         self.memory_service = memory_service
@@ -295,6 +297,11 @@ class ContactFactsService:
         self.enabled = enabled
         self.categories_service = categories_service
         self.embedding_service = embedding_service
+        # WI-1.5 fast-follow: called (user_id, key, existing_value, rejected_value) whenever an
+        # auto-extraction is protected against, so the owner can review it (e.g. as a learning
+        # proposal). Never awaited: kept sync and best-effort, wrapped in try/except at the
+        # call site, so a callback failure can never break fact extraction itself.
+        self.on_protected = on_protected
         self._in_progress: set[int] = set()
         self._tasks: set[asyncio.Task[None]] = set()
 
@@ -640,6 +647,13 @@ class ContactFactsService:
             )
             if outcome == "protected":
                 protected += 1
+                if self.on_protected is not None:
+                    try:
+                        self.on_protected(user_id, key, existing.get(key, ""), value)
+                    except Exception:
+                        logger.exception(
+                            "on_protected callback failed for contact %s, key %s", user_id, key
+                        )
 
         self.repository.set_meta(user_id, total)
         logger.info(
