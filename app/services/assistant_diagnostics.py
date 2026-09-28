@@ -92,6 +92,7 @@ class AssistantDiagnostics:
         started_at: datetime | None = None,
         clock: Clock | None = None,
         ping_timeout: float = PING_TIMEOUT_SECONDS,
+        budget_guard: Any | None = None,
     ) -> None:
         self.database = database
         self.providers = providers
@@ -107,6 +108,7 @@ class AssistantDiagnostics:
         self.clock = clock or SystemClock()
         self.started_at = started_at or self.clock.now()
         self.ping_timeout = ping_timeout
+        self.budget_guard = budget_guard  # WI-2.3; None = no usage/budget section in /status
 
     # ------------------------------------------------------------------
     # /status
@@ -123,6 +125,29 @@ class AssistantDiagnostics:
             self._reminders(owner_id),
             self._uptime(),
         ]
+        checks += self._budget()
+        return checks
+
+    def _budget(self) -> list[Check]:
+        """Cloud token usage this month per pillar, and whether a configured cap is crossed."""
+
+        if self.budget_guard is None:
+            return []
+        checks = []
+        for pillar in ("contacts", "assistant"):
+            usage = self.budget_guard.usage_this_month(pillar)
+            if usage.budget_tokens is None:
+                key = "budget_usage_unlimited"
+                params: dict[str, Any] = {"tokens": usage.total_tokens, "calls": usage.cloud_calls}
+            else:
+                key = "budget_usage_capped"
+                params = {
+                    "tokens": usage.total_tokens,
+                    "budget": usage.budget_tokens,
+                    "calls": usage.cloud_calls,
+                }
+            level: Level = "warn" if usage.over_budget else "info"
+            checks.append(Check(f"budget_{pillar}", level, key, params))
         return checks
 
     def _database(self) -> Check:

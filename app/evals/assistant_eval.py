@@ -42,6 +42,8 @@ from app.services.assistant_memory_rules import skip_reason
 from app.services.assistant_pause_service import parse_pause
 from app.services.assistant_task_extractor import AssistantTaskExtractor, parse_model_output
 from app.services.assistant_time_grammar import parse_task_text, strip_trigger, task_list_mode
+from app.services.commitment_extractor import CommitmentExtractor
+from app.services.commitment_extractor import parse_model_output as parse_commitment_output
 from app.services.web_search_service import needs_search
 
 CRITICAL_CATEGORIES = frozenset({"silent-failure", "never-guess", "never-store"})
@@ -138,6 +140,23 @@ def _run_web_search_prefilter(case: Case) -> dict[str, Any]:
     return {"needs_search": needs_search(case.input)}
 
 
+def _run_commitment_prefilter(case: Case) -> dict[str, Any]:
+    return {"candidate": CommitmentExtractor.classify(case.input).is_candidate}
+
+
+def _run_commitment_model_output(case: Case) -> dict[str, Any]:
+    parsed = parse_commitment_output(case.model_output or "", case.input)
+    if parsed is None:
+        return {"parsed": None}
+    return {
+        "parsed": {
+            "is_commitment": parsed.is_commitment,
+            "title": parsed.title,
+            "when": parsed.when,
+        }
+    }
+
+
 def _run_memory_filter(case: Case) -> dict[str, Any]:
     reason = skip_reason(case.input)
     if reason is not None:
@@ -168,6 +187,8 @@ SUITES: dict[str, Callable[[Case], dict[str, Any]]] = {
     "web_search_prefilter": _run_web_search_prefilter,
     "memory_filter": _run_memory_filter,
     "remember_trigger": _run_remember_trigger,
+    "commitment_prefilter": _run_commitment_prefilter,
+    "commitment_model_output": _run_commitment_model_output,
 }
 
 
@@ -203,7 +224,7 @@ def load_cases(path: Path) -> list[Case]:
             raise EvalDataError(f"{path.name}:{number}: duplicate id {case.id!r}")
         if not case.expect:
             raise EvalDataError(f"{path.name}:{number}: {case.id} has no expectations")
-        if case.suite == "model_output" and case.model_output is None:
+        if case.suite in ("model_output", "commitment_model_output") and case.model_output is None:
             raise EvalDataError(f"{path.name}:{number}: {case.id} needs model_output")
         seen.add(case.id)
         cases.append(case)

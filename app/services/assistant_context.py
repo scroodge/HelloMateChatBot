@@ -98,6 +98,7 @@ class AssistantContextCompiler:
         directives: Sequence[str] = (),
         memories: Sequence[str] = (),
         search_results: Sequence[str] = (),
+        notes: Sequence[str] = (),
         live_messages: Sequence[dict[str, str]] = (),
     ) -> AssistantContext:
         local = now.astimezone(zone)
@@ -132,6 +133,12 @@ class AssistantContextCompiler:
                 "memory",
                 self._list("What you know about the owner:", memories),
                 priority=700,
+                sensitivity="private",
+            ),
+            context_block(
+                "notes",
+                self._list("Notes the owner saved with /remember:", notes),
+                priority=650,
                 sensitivity="private",
             ),
             context_block("tasks", self._tasks(open_tasks, zone, now), priority=600),

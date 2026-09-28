@@ -134,6 +134,8 @@ Rules:
 | `app/services/assistant_data_service.py` | Export and full wipe of one owner's assistant data (WI-3.10) |
 | `app/services/assistant_retention_service.py` | Prunes the action log and task-run history past a configurable age (WI-3.10, WI-3.12) |
 | `app/services/assistant_reembed_service.py` | Resumable re-embed of recall/assistant vectors after the model changes (WI-2.2); durable-job handler in `app/api/main.py`, triggered by `/repair reembed` |
+| `app/services/budget_guard_service.py` | Per-pillar cloud LLM monthly token usage from `generation_runs`, and a non-blocking over-budget notice (WI-2.3); surfaced in `/status` |
+| `app/services/commitment_extractor.py` | Bridge between pillars: promises in owner-authored contact messages become `task_commitment` proposals (WI-3.8), off by default |
 | `app/services/local_model_priority.py` | Contact replies never wait behind the assistant on a shared local model (WI-2.4); wired into `LLMService.complete()` |
 | `app/services/assistant_directives_service.py` | Persona/purpose/goal/standing instruction CRUD |
 | `app/services/assistant_task_service.py` | `TaskService`: lifecycle, recurrence, snooze, timezone handling, in-memory task drafts; logs a "done" run per recurring occurrence (WI-3.12, `assistant_task_runs`) |
@@ -142,6 +144,7 @@ Rules:
 | `app/services/assistant_actions.py` | Action dataclasses, risk classes, `ActionExecutor` |
 | `app/services/assistant_heartbeat_service.py` | Tick pipeline, `Decider` protocol, `RuleDecider` |
 | `app/jobs/assistant_jobs.py` | `register_assistant_jobs(application, config)` |
+| `app/jobs/budget_jobs.py` | `register_budget_jobs(application)`; daily `check_budget` tick (WI-2.3) |
 | `app/handlers/tasks.py` | `/task`, `/tasks`, task callbacks, NL capture confirmation |
 | `app/database/repositories/assistant_*.py` | One repository per table |
 | `app/api/admin_routes.py` (+ `app/web/index.html`) | Tasks, Activity, Assistant settings tabs |
@@ -356,19 +359,27 @@ attachment, URL or external fetch). Tools and MCP calls are `high` by default.
   aggregate facts (counts, days-since-last-reply, next birthday), never message text.
   Disabled by default (`assistant_allow_contact_signals`) and refused when the assistant
   provider is non-local without explicit opt-in.
-- **Commitment proposals** (the bridge between pillars): a contact-side service, which is
-  already allowed to read the conversation, extracts promises from **owner-authored**
-  messages only (`authored_by="owner"`, trusted by the product invariants), for example
-  "I'll send it tomorrow". It creates a *proposal* for the owner (button "Create task"); the
-  assistant only ever receives the approved task, with `origin_ref` pointing to the
-  proposal. Contact-authored text is untrusted: it never creates tasks directly, and any
-  task derived from it needs owner confirmation and a visible provenance tag.
+- **Commitment proposals** (the bridge between pillars, WI-3.8, done 2026-09-28): a
+  contact-side service (`app/services/commitment_extractor.py`), which is already allowed to
+  read the conversation, extracts promises from **owner-authored** messages only
+  (`authored_by="owner"`, trusted by the product invariants), for example "I'll send it
+  tomorrow". Off by default (`assistant_commitment_extraction_enabled`, per owner). It creates
+  a `task_commitment` proposal for the owner (Mini App: Подтвердить/Отклонить); the assistant
+  only ever receives the approved task, `source="proposal"`, `origin_ref` pointing to the
+  proposal. Contact-authored text is untrusted: it never creates tasks directly, and any task
+  derived from it needs owner confirmation and a visible provenance tag. Not built: the
+  separate read-only "contact-derived signals" interface (aggregate facts like days-since-last-
+  reply feeding the assistant's own context, with a provider-locality guard) and optional nudge
+  drafts to the Suggest Inbox — both scoped out of the initial pass, tracked as a fast-follow.
 - Logs and Activity tab never print message bodies of contacts.
 - All task and memory text in the Mini App is rendered with `escHtml`; add a test or lint
   check for new `innerHTML` uses.
-- Cloud spend: per-pillar usage is summed from `generation_runs` token counts and the
-  configured price table; when `assistant_monthly_budget_usd` is reached the assistant falls
-  back to the local model or refuses politely (WI-2.3).
+- Cloud spend (WI-2.3, done 2026-09-28): per-pillar monthly **token** usage (not a dollar price
+  table) is summed from `generation_runs`, cloud providers only (local Ollama is free and never
+  counted). `/status` shows usage per pillar; crossing a configured `bot_settings` cap
+  (`contacts_monthly_token_budget` / `assistant_monthly_token_budget`, unset = unlimited) sends
+  the owner one notice a month — it does not refuse the call or force a fallback, so a
+  miscalibrated cap can never silently stop the bot replying. See `budget_guard_service.py`.
 - API keys only from environment; nothing secret in the database or Mini App.
 
 ## 8. Observability

@@ -29,6 +29,7 @@ DATASETS = [
     ROOT / "evals" / "assistant" / "task_parsing.jsonl",
     ROOT / "evals" / "assistant" / "memory_filter.jsonl",
     ROOT / "evals" / "assistant" / "web_search_prefilter.jsonl",
+    ROOT / "evals" / "assistant" / "commitment_extraction.jsonl",
 ]
 DATE_CASES = ROOT / "docs" / "assistant" / "DATE_CASES.md"
 

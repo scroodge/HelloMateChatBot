@@ -1,0 +1,31 @@
+{"id": "cm-yes-001", "suite": "commitment_prefilter", "category": "should-extract", "lang": "ru", "input": "хорошо, я перезвоню тебе завтра", "expect": {"candidate": true}}
+{"id": "cm-yes-002", "suite": "commitment_prefilter", "category": "should-extract", "lang": "ru", "input": "ладно, отправлю документы вечером", "expect": {"candidate": true}}
+{"id": "cm-yes-003", "suite": "commitment_prefilter", "category": "should-extract", "lang": "ru", "input": "пришлю фото завтра утром", "expect": {"candidate": true}}
+{"id": "cm-yes-004", "suite": "commitment_prefilter", "category": "should-extract", "lang": "ru", "input": "напишу тебе, как только приеду", "expect": {"candidate": true}}
+{"id": "cm-yes-005", "suite": "commitment_prefilter", "category": "should-extract", "lang": "ru", "input": "напомню тебе про встречу в среду", "expect": {"candidate": true}}
+{"id": "cm-yes-006", "suite": "commitment_prefilter", "category": "should-extract", "lang": "ru", "input": "занесу ключи в понедельник", "expect": {"candidate": true}}
+{"id": "cm-yes-007", "suite": "commitment_prefilter", "category": "should-extract", "lang": "ru", "input": "заеду за тобой в 6", "expect": {"candidate": true}}
+{"id": "cm-yes-008", "suite": "commitment_prefilter", "category": "should-extract", "lang": "ru", "input": "созвонимся на неделе", "expect": {"candidate": true}}
+{"id": "cm-yes-009", "suite": "commitment_prefilter", "category": "should-extract", "lang": "ru", "input": "скину ссылку позже", "expect": {"candidate": true}}
+{"id": "cm-yes-010", "suite": "commitment_prefilter", "category": "should-extract", "lang": "ru", "input": "обязательно перезвоню, дай мне час", "expect": {"candidate": true}}
+{"id": "cm-yes-011", "suite": "commitment_prefilter", "category": "should-extract", "lang": "en", "input": "I'll call you back tomorrow", "expect": {"candidate": true}}
+{"id": "cm-yes-012", "suite": "commitment_prefilter", "category": "should-extract", "lang": "en", "input": "I will send you the file tonight", "expect": {"candidate": true}}
+{"id": "cm-yes-013", "suite": "commitment_prefilter", "category": "should-extract", "lang": "en", "input": "let me get back to you on that", "expect": {"candidate": true}}
+{"id": "cm-yes-014", "suite": "commitment_prefilter", "category": "should-extract", "lang": "en", "input": "see you Friday then", "expect": {"candidate": true}}
+{"id": "cm-no-001", "suite": "commitment_prefilter", "category": "should-not-extract", "lang": "ru", "input": "окей, договорились", "expect": {"candidate": false}}
+{"id": "cm-no-002", "suite": "commitment_prefilter", "category": "should-not-extract", "lang": "ru", "input": "как дела сегодня?", "expect": {"candidate": false}}
+{"id": "cm-no-003", "suite": "commitment_prefilter", "category": "should-not-extract", "lang": "ru", "input": "спасибо большое!", "expect": {"candidate": false}}
+{"id": "cm-no-004", "suite": "commitment_prefilter", "category": "should-not-extract", "lang": "ru", "input": "ахаха это очень смешно", "expect": {"candidate": false}}
+{"id": "cm-no-005", "suite": "commitment_prefilter", "category": "should-not-extract", "lang": "ru", "input": "хорошая погода сегодня", "expect": {"candidate": false}}
+{"id": "cm-no-006", "suite": "commitment_prefilter", "category": "should-not-extract", "lang": "ru", "input": "мне нравится этот фильм", "expect": {"candidate": false}}
+{"id": "cm-no-007", "suite": "commitment_prefilter", "category": "should-not-extract", "lang": "en", "input": "sounds good, thanks", "expect": {"candidate": false}}
+{"id": "cm-no-008", "suite": "commitment_prefilter", "category": "should-not-extract", "lang": "en", "input": "how was your day?", "expect": {"candidate": false}}
+{"id": "cm-no-009", "suite": "commitment_prefilter", "category": "should-not-extract", "lang": "en", "input": "that movie was great", "expect": {"candidate": false}}
+{"id": "cm-parse-001", "suite": "commitment_model_output", "category": "parse-valid", "lang": "ru", "input": "хорошо, я перезвоню тебе завтра в 5", "model_output": "{\"is_commitment\": true, \"title\": \"перезвонить\", \"when\": \"завтра в 5\"}", "expect": {"parsed": {"is_commitment": true, "title": "перезвонить", "when": "завтра в 5"}}}
+{"id": "cm-parse-002", "suite": "commitment_model_output", "category": "parse-valid", "lang": "ru", "input": "ладно, пришлю документы", "model_output": "{\"is_commitment\": true, \"title\": \"прислать документы\", \"when\": null}", "expect": {"parsed": {"is_commitment": true, "title": "прислать документы", "when": null}}}
+{"id": "cm-parse-003", "suite": "commitment_model_output", "category": "parse-valid", "lang": "ru", "input": "окей, договорились", "model_output": "{\"is_commitment\": false, \"title\": \"\", \"when\": null}", "expect": {"parsed": {"is_commitment": false, "title": "", "when": null}}}
+{"id": "cm-parse-004", "suite": "commitment_model_output", "category": "silent-failure", "lang": "ru", "input": "хорошо, я перезвоню тебе завтра в 5", "model_output": "{\"is_commitment\": true, \"title\": \"перезвонить\", \"when\": \"1 января 2020 в 3 ночи\"}", "expect": {"parsed": {"is_commitment": true, "title": "перезвонить", "when": null}}}
+{"id": "cm-parse-005", "suite": "commitment_model_output", "category": "silent-failure", "lang": "ru", "input": "хорошо, перезвоню", "model_output": "not valid json at all", "expect": {"parsed": null}}
+{"id": "cm-parse-006", "suite": "commitment_model_output", "category": "silent-failure", "lang": "ru", "input": "хорошо, перезвоню", "model_output": "{\"title\": \"перезвонить\", \"when\": null}", "expect": {"parsed": null}}
+{"id": "cm-parse-007", "suite": "commitment_model_output", "category": "silent-failure", "lang": "ru", "input": "хорошо, перезвоню", "model_output": "{\"is_commitment\": true, \"title\": \"\", \"when\": null}", "expect": {"parsed": null}}
+{"id": "cm-parse-008", "suite": "commitment_model_output", "category": "parse-valid", "lang": "ru", "input": "занесу ключи завтра", "model_output": "```json\n{\"is_commitment\": true, \"title\": \"занести ключи\", \"when\": \"завтра\"}\n```", "expect": {"parsed": {"is_commitment": true, "title": "занести ключи", "when": "завтра"}}}

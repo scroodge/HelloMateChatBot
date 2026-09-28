@@ -68,6 +68,24 @@ class FeedbackRepositoryImpl:
             rows = conn.execute(query).mappings().all()
         return [dict(row) for row in rows]
 
+    def usage_since(self, since: datetime) -> list[dict[str, Any]]:
+        """Token totals grouped by purpose and provider, for the budget guard (WI-2.3)."""
+
+        query = (
+            select(
+                generation_runs.c.purpose,
+                generation_runs.c.provider,
+                func.coalesce(func.sum(generation_runs.c.input_tokens), 0).label("input_tokens"),
+                func.coalesce(func.sum(generation_runs.c.output_tokens), 0).label("output_tokens"),
+                func.count().label("calls"),
+            )
+            .where(generation_runs.c.created_at >= since.isoformat())
+            .group_by(generation_runs.c.purpose, generation_runs.c.provider)
+        )
+        with self._db.engine.connect() as conn:
+            rows = conn.execute(query).mappings().all()
+        return [dict(row) for row in rows]
+
     def add_feedback_event(
         self,
         suggestion_id: int,

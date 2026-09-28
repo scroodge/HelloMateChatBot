@@ -133,3 +133,94 @@ def test_conflicts_for_different_keys_or_owners_do_not_collide(tmp_path) -> None
         assert other_key is not None
         assert other_owner is not None
         assert len(service.list_reviewable()) == 3
+
+
+# ---------------------------------------------------------------------------
+# task_commitment (WI-3.8): the bridge between the pillars. Contact-authored text
+# never reaches this path — only the owner's own words, via CommitmentExtractor.
+# ---------------------------------------------------------------------------
+
+
+def _make_service_with_tasks(tmp_path):
+    database, service, _ = _make_service(tmp_path)
+    task_service = MagicMock()
+    task_service.create = MagicMock(return_value=MagicMock(id=99))
+    service.task_service = task_service
+    return database, service, task_service
+
+
+def test_propose_commitment_keys_the_proposal_by_the_contact(tmp_path) -> None:
+    database, service, _ = _make_service_with_tasks(tmp_path)
+    with database:
+        proposal = service.propose_commitment(
+            owner_id=100000001,
+            contact_user_id=555000001,
+            contact_display_name="Анна",
+            title="перезвонить Анне",
+            due=None,
+            owner_message="хорошо, перезвоню",
+        )
+
+    assert proposal.user_id == 555000001  # the contact, like every other proposal kind
+    assert proposal.kind == "task_commitment"
+    assert proposal.payload["owner_id"] == "100000001"
+    assert proposal.payload["title"] == "перезвонить Анне"
+    assert "due" not in proposal.payload
+    assert proposal.evidence["owner_message"] == "хорошо, перезвоню"
+
+
+@pytest.mark.asyncio
+async def test_approving_a_commitment_creates_the_task_for_the_owner(tmp_path) -> None:
+    from datetime import UTC, datetime
+
+    database, service, task_service = _make_service_with_tasks(tmp_path)
+    due = datetime(2026, 9, 27, 17, 0, tzinfo=UTC)
+    with database:
+        proposal = service.propose_commitment(
+            owner_id=100000001,
+            contact_user_id=555000001,
+            contact_display_name="Анна",
+            title="перезвонить Анне",
+            due=due,
+            owner_message="хорошо, перезвоню завтра",
+        )
+
+        assert await service.approve(proposal.id) is True
+
+        task_service.create.assert_called_once_with(
+            100000001,
+            "перезвонить Анне",
+            due,
+            False,
+            None,
+            "proposal",
+            origin_ref=f"proposal:{proposal.id}",
+        )
+        saved = service.repository.get(proposal.id)
+    assert saved.applied_reference == "task:99"
+
+
+@pytest.mark.asyncio
+async def test_approving_a_commitment_without_a_wired_task_service_refuses(tmp_path) -> None:
+    database, service, _ = _make_service(tmp_path)  # task_service defaults to None
+    with database:
+        proposal = service.propose_commitment(
+            owner_id=100000001,
+            contact_user_id=555000001,
+            contact_display_name="Анна",
+            title="перезвонить",
+            due=None,
+            owner_message="перезвоню",
+        )
+
+        assert await service.approve(proposal.id) is False
+        assert service.repository.get(proposal.id).status == "pending"  # untouched
+
+
+def test_a_commitment_proposal_needs_owner_id_and_title(tmp_path) -> None:
+    database, service, _ = _make_service_with_tasks(tmp_path)
+    with database:
+        with pytest.raises(ValueError, match="require owner_id and title"):
+            service.propose(42, "task_commitment", {"owner_id": "100000001"}, {"reason": "x"})
+        with pytest.raises(ValueError, match="require owner_id and title"):
+            service.propose(42, "task_commitment", {"title": "перезвонить"}, {"reason": "x"})

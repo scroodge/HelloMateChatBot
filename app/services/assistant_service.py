@@ -27,6 +27,7 @@ from app.services.assistant_settings import Clock, SystemClock
 from app.services.assistant_task_service import AssistantTaskService
 from app.services.llm import LLMService, complete_text
 from app.services.memory_service import MemoryService
+from app.services.rag_service import RAGService
 from app.services.reply_service import _sanitize_reply
 from app.services.settings_service import SettingsService
 from app.services.web_search_service import WebSearchService, needs_search
@@ -71,6 +72,7 @@ class AssistantService:
         self.history: AssistantHistoryService | None = None
         self.search: WebSearchService | None = None
         self.directives: AssistantDirectiveService | None = None
+        self.notes: RAGService | None = None
 
     def attach_memory(self, memory: AssistantMemoryService) -> None:
         """Give replies the owner's remembered facts (WI-1.3); needs ``attach_context`` too."""
@@ -91,6 +93,13 @@ class AssistantService:
         """Compile the active profile's standing instructions into every reply (WI-3.7)."""
 
         self.directives = directives
+
+    def attach_notes(self, notes: RAGService) -> None:
+        """Give replies the owner's own /remember notes (WI-3.13, the same store the contact
+        pillar already reads: a note is saved under the owner's own Telegram id).
+        """
+
+        self.notes = notes
 
     def attach_context(
         self,
@@ -213,6 +222,18 @@ class AssistantService:
             logger.exception("Assistant web search failed for owner %s", owner_id)
             return []
 
+    async def _notes_lines(self, owner_id: int, user_message: str) -> list[str]:
+        """Matching /remember notes, split into one bullet per chunk. Never raises."""
+
+        if self.notes is None or len(user_message.split()) < MIN_RECALL_WORDS:
+            return []
+        try:
+            text = await self.notes.retrieve_context(owner_id, user_message)
+        except Exception:
+            logger.exception("Assistant notes lookup failed for owner %s", owner_id)
+            return []
+        return [line for line in text.split("\n") if line.strip()]
+
     def _directive_lines(self, owner_id: int, profile_id: int) -> list[str]:
         """This profile's own standing instructions. Never raises."""
 
@@ -234,6 +255,7 @@ class AssistantService:
         memories: list[str] | None = None,
         search_results: list[str] | None = None,
         directives: list[str] | None = None,
+        notes: list[str] | None = None,
     ) -> tuple[list[dict[str, str]], dict[str, str]]:
         """The system messages for one reply, plus the prompt versions to record in the trace."""
 
@@ -249,6 +271,7 @@ class AssistantService:
                 memories=memories or (),
                 search_results=search_results or (),
                 directives=directives or (),
+                notes=notes or (),
                 live_messages=history,
             )
         except Exception:  # never let context assembly break the chat: fall back to the persona
@@ -276,8 +299,9 @@ class AssistantService:
         memories = await self._memory_lines(owner_id, user_message)
         search_results = await self._search_lines(owner_id, user_message)
         directives = self._directive_lines(owner_id, profile.id)
+        notes = await self._notes_lines(owner_id, user_message)
         system_messages, versions = self._system_messages(
-            owner_id, profile.persona, history, memories, search_results, directives
+            owner_id, profile.persona, history, memories, search_results, directives, notes
         )
         messages = [*system_messages, *history, {"role": "user", "content": user_message}]
         try:

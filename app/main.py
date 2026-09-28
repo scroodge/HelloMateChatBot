@@ -65,6 +65,7 @@ from app.handlers.tasks import (
 )
 from app.handlers.voice import private_voice_message
 from app.jobs.assistant_jobs import TelegramNotifier, register_assistant_jobs
+from app.jobs.budget_jobs import register_budget_jobs
 from app.jobs.greeting_jobs import register_greeting_jobs
 from app.services.assistant_actions import ActionExecutor
 from app.services.assistant_context import AssistantContextCompiler
@@ -83,7 +84,9 @@ from app.services.assistant_settings import AssistantSettings, SystemClock
 from app.services.assistant_task_capture import AssistantTaskCapture, TaskCaptureStore
 from app.services.assistant_task_extractor import AssistantTaskExtractor
 from app.services.assistant_task_service import AssistantTaskService
+from app.services.budget_guard_service import BudgetGuardService
 from app.services.business_service import BusinessService
+from app.services.commitment_extractor import CommitmentExtractor
 from app.services.contact_facts_service import ContactFactsService
 from app.services.conversation_starter_service import ConversationStarterService
 from app.services.embedding_service import EmbeddingService
@@ -262,6 +265,10 @@ def build_application(config: Config, database: Database, processing_status_serv
         tasks=assistant_task_service,
         settings=assistant_settings,
     )
+    # WI-3.8: the bridge between the pillars. The contacts-pillar LLM group reads this text
+    # already (it is that pillar's own conversation); no new provider exposure is introduced.
+    learning_proposals_service.task_service = assistant_task_service
+    commitment_extractor = CommitmentExtractor(llm_service)
     assistant_service.attach_context(
         AssistantContextCompiler(), assistant_task_service, assistant_clock
     )
@@ -290,6 +297,7 @@ def build_application(config: Config, database: Database, processing_status_serv
         repository=database.assistant_directives, clock=assistant_clock
     )
     assistant_service.attach_directives(assistant_directive_service)
+    assistant_service.attach_notes(rag_service)
     assistant_data_service = AssistantDataService(
         assistant_service=assistant_service,
         task_service=assistant_task_service,
@@ -394,6 +402,9 @@ def build_application(config: Config, database: Database, processing_status_serv
     application.bot_data["processing_status_service"] = processing_status_service
     application.bot_data["assistant_service"] = assistant_service
     application.bot_data["assistant_task_service"] = assistant_task_service
+    application.bot_data["assistant_settings"] = assistant_settings
+    application.bot_data["learning_proposals_service"] = learning_proposals_service
+    application.bot_data["commitment_extractor"] = commitment_extractor
     application.bot_data["assistant_memory_capture"] = assistant_memory_capture
     application.bot_data["assistant_history_service"] = assistant_history_service
     application.bot_data["assistant_web_search_service"] = assistant_web_search_service
@@ -404,6 +415,17 @@ def build_application(config: Config, database: Database, processing_status_serv
     application.bot_data["assistant_task_capture"] = assistant_task_capture
     application.bot_data["assistant_heartbeat_service"] = assistant_heartbeat_service
     application.bot_data["assistant_pause_service"] = assistant_pause_service
+    budget_guard_service = BudgetGuardService(
+        feedback_repository=database.feedback,
+        settings_service=settings_service,
+        clock=assistant_clock,
+    )
+    application.bot_data["budget_guard_service"] = budget_guard_service
+
+    def _register_jobs() -> None:
+        register_assistant_jobs(application)
+        register_budget_jobs(application)
+
     application.bot_data["assistant_diagnostics"] = AssistantDiagnostics(
         database=database,
         providers=[
@@ -422,10 +444,11 @@ def build_application(config: Config, database: Database, processing_status_serv
         settings=assistant_settings,
         settings_service=settings_service,
         capture=assistant_task_capture,
-        expected_jobs=("assistant_heartbeat", "assistant_retention"),
+        expected_jobs=("assistant_heartbeat", "assistant_retention", "budget_check"),
         job_queue=lambda: application.job_queue,
-        register_jobs=lambda: register_assistant_jobs(application),
+        register_jobs=_register_jobs,
         clock=assistant_clock,
+        budget_guard=budget_guard_service,
     )
     application.bot_data["assistant_task_extractor"] = AssistantTaskExtractor(assistant_llm_service)
     application.bot_data["reply_service"] = reply_service
@@ -522,6 +545,7 @@ def build_application(config: Config, database: Database, processing_status_serv
 
     register_greeting_jobs(application, config)
     register_assistant_jobs(application)
+    register_budget_jobs(application)
     return application
 
 

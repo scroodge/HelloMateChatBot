@@ -4,10 +4,13 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Awaitable, Callable
-from datetime import datetime
+from datetime import UTC, datetime
 
 from telegram.ext import ContextTypes
 
+from app.services.assistant_settings import AssistantSettings
+from app.services.assistant_task_service import AssistantTaskService
+from app.services.commitment_extractor import CommitmentExtractor
 from app.services.contact_facts_service import ContactFactsService
 from app.services.conversation_starter_service import ConversationStarterService
 from app.services.event_service import (
@@ -30,6 +33,41 @@ from app.services.summary_service import SummaryService
 
 logger = logging.getLogger(__name__)
 
+
+def _maybe_schedule_commitment_extraction(
+    context: ContextTypes.DEFAULT_TYPE,
+    *,
+    owner_id: int,
+    contact_user_id: int,
+    contact_display_name: str | None,
+    text: str,
+) -> None:
+    """WI-3.8: off by default; the owner's own words never create a task without review."""
+
+    extractor = context.bot_data.get("commitment_extractor")
+    assistant_settings = context.bot_data.get("assistant_settings")
+    proposals_service = context.bot_data.get("learning_proposals_service")
+    task_service = context.bot_data.get("assistant_task_service")
+    if not isinstance(extractor, CommitmentExtractor):
+        return
+    if not isinstance(assistant_settings, AssistantSettings):
+        return
+    if proposals_service is None or not isinstance(task_service, AssistantTaskService):
+        return
+    if not assistant_settings.get_bool("assistant_commitment_extraction_enabled", owner_id):
+        return
+    extractor.schedule_proposal(
+        owner_id=owner_id,
+        contact_user_id=contact_user_id,
+        contact_display_name=contact_display_name,
+        text=text,
+        now=datetime.now(UTC),
+        zone=task_service.owner_zone(owner_id),
+        default_time=assistant_settings.get_time("assistant_default_time", owner_id),
+        proposals_service=proposals_service,
+    )
+
+
 ReplyFn = Callable[[str], Awaitable[None]]
 
 
@@ -43,6 +81,7 @@ async def handle_incoming_text(
     contact_display_name: str | None = None,
     reply_mode: str = "suggest",
     reply_context: str | None = None,
+    owner_user_id: int | None = None,
 ) -> None:
     """Process an incoming text message for a contact.
 
@@ -73,6 +112,7 @@ async def handle_incoming_text(
                 contact_display_name=contact_display_name,
                 reply_mode=reply_mode,
                 reply_context=reply_context,
+                owner_user_id=owner_user_id,
             )
             return
 
@@ -107,6 +147,7 @@ async def handle_incoming_text(
         reply_mode=reply_mode,
         reply_context=reply_context,
         status_token=status_token,
+        owner_user_id=owner_user_id,
     )
 
 
@@ -121,6 +162,7 @@ async def _process_incoming_text(
     reply_mode: str = "auto",
     reply_context: str | None = None,
     status_token: str | None = None,
+    owner_user_id: int | None = None,
 ) -> None:
     """Run greeting / memory / AI logic for a (possibly batched) message."""
 
@@ -184,6 +226,14 @@ async def _process_incoming_text(
         pairing_service = context.bot_data.get("owner_reply_pairing_service")
         if pairing_service is not None and owner_message is not None:
             pairing_service.observe_owner_reply(owner_message)
+        if owner_user_id is not None and owner_message is not None:
+            _maybe_schedule_commitment_extraction(
+                context,
+                owner_id=owner_user_id,
+                contact_user_id=contact_user_id,
+                contact_display_name=contact_display_name,
+                text=owner_message.content,
+            )
         return
 
     reply_decision_service = context.bot_data.get("reply_decision_service")

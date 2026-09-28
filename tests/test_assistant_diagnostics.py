@@ -150,6 +150,62 @@ async def test_a_healthy_system_reports_ok_everywhere(env) -> None:
 
 
 @pytest.mark.asyncio
+async def test_with_no_budget_guard_configured_there_is_no_budget_section(env) -> None:
+    checks = by_name(await env.diag.status(OWNER))
+    assert "budget_contacts" not in checks
+    assert "budget_assistant" not in checks
+
+
+@pytest.mark.asyncio
+async def test_budget_section_reports_unlimited_usage_by_default(env) -> None:
+    from app.services.budget_guard_service import BudgetGuardService
+
+    env.diag.budget_guard = BudgetGuardService(
+        feedback_repository=env.db.feedback, settings_service=env.settings_service, clock=env.clock
+    )
+    checks = by_name(await env.diag.status(OWNER))
+    assert checks["budget_contacts"].level == "info"
+    assert checks["budget_contacts"].key == "budget_usage_unlimited"
+    assert checks["budget_contacts"].params == {"tokens": 0, "calls": 0}
+    assert checks["budget_assistant"].key == "budget_usage_unlimited"
+
+
+@pytest.mark.asyncio
+async def test_budget_section_warns_when_a_configured_cap_is_crossed(env) -> None:
+    from app.services.budget_guard_service import BUDGET_SETTING, BudgetGuardService
+
+    env.settings_service.set_bot_setting(BUDGET_SETTING["contacts"], "100")
+    env.db.feedback.add_generation_run(
+        {
+            "trace_id": "t1",
+            "user_id": 555000001,
+            "suggestion_id": None,
+            "purpose": "reply",
+            "provider": "openai",
+            "model": "gpt",
+            "prompt_version": "v1",
+            "context_policy_version": "v1",
+            "response_id": None,
+            "input_tokens": 90,
+            "output_tokens": 20,
+            "cached_tokens": None,
+            "latency_ms": 100,
+            "finish_reason": "stop",
+            "error_code": None,
+            "fallback_chain": None,
+            "created_at": env.clock.now().isoformat(),
+        }
+    )
+    env.diag.budget_guard = BudgetGuardService(
+        feedback_repository=env.db.feedback, settings_service=env.settings_service, clock=env.clock
+    )
+    checks = by_name(await env.diag.status(OWNER))
+    assert checks["budget_contacts"].level == "warn"
+    assert checks["budget_contacts"].key == "budget_usage_capped"
+    assert checks["budget_contacts"].params == {"tokens": 110, "budget": 100, "calls": 1}
+
+
+@pytest.mark.asyncio
 async def test_a_broken_database_is_a_failure_not_a_crash(env) -> None:
     class Broken:
         class engine:

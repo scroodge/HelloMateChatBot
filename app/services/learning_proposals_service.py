@@ -2,19 +2,30 @@
 
 from __future__ import annotations
 
+from datetime import datetime
+
 from app.models.learning_proposal import LearningProposal
 
 _EXAMPLE_KINDS = {"positive_example": "positive", "negative_example": "negative"}
 _RULE_KINDS = {"style_rule", "boundary"}
 _FACT_KINDS = {"fact_confirmation", "fact_correction"}
-_VALID_KINDS = frozenset(_EXAMPLE_KINDS) | _RULE_KINDS | _FACT_KINDS
+_COMMITMENT_KINDS = {"task_commitment"}
+_VALID_KINDS = frozenset(_EXAMPLE_KINDS) | _RULE_KINDS | _FACT_KINDS | _COMMITMENT_KINDS
 
 
 class LearningProposalsService:
-    def __init__(self, repository: object, examples_service: object, facts_service: object) -> None:
+    def __init__(
+        self,
+        repository: object,
+        examples_service: object,
+        facts_service: object,
+        task_service: object | None = None,
+    ) -> None:
         self.repository = repository
         self.examples_service = examples_service
         self.facts_service = facts_service
+        # WI-3.8; None keeps commitment proposals inert (approve() then refuses them).
+        self.task_service = task_service
 
     def propose(
         self, user_id: int, kind: str, payload: dict[str, str], evidence: dict[str, str]
@@ -35,6 +46,8 @@ class LearningProposalsService:
             raise ValueError("Rule proposals require rule")
         if kind in _FACT_KINDS and not {"key", "value"} <= clean_payload.keys():
             raise ValueError("Fact proposals require key and value")
+        if kind in _COMMITMENT_KINDS and not {"owner_id", "title"} <= clean_payload.keys():
+            raise ValueError("Commitment proposals require owner_id and title")
         return self.repository.add(user_id, kind, clean_payload, clean_evidence)
 
     def list_reviewable(self) -> list[LearningProposal]:
@@ -70,6 +83,30 @@ class LearningProposalsService:
         except ValueError:
             return None
 
+    def propose_commitment(
+        self,
+        *,
+        owner_id: int,
+        contact_user_id: int,
+        contact_display_name: str,
+        title: str,
+        due: datetime | None,
+        owner_message: str,
+    ) -> LearningProposal:
+        """WI-3.8: a promise found in the owner's own message, awaiting owner approval.
+
+        ``contact_user_id`` stays the proposal's ``user_id`` (matching every other proposal
+        kind: it says which contact conversation this is about); ``owner_id`` — a different
+        identity space entirely — travels in the payload, since only the owner side can ever
+        own an assistant task.
+        """
+        payload = {"owner_id": str(owner_id), "title": title, "contact_name": contact_display_name}
+        if due is not None:
+            payload["due"] = due.isoformat()
+        return self.propose(
+            contact_user_id, "task_commitment", payload, {"owner_message": owner_message}
+        )
+
     async def approve(self, proposal_id: int) -> bool:
         proposal = self.repository.get(proposal_id)
         if proposal is None or proposal.status != "pending":
@@ -91,6 +128,21 @@ class LearningProposalsService:
                 owner_confirmed=True,
             )
             reference = f"fact:{proposal.payload['key']}"
+        elif proposal.kind in _COMMITMENT_KINDS:
+            if self.task_service is None:
+                return False
+            due_raw = proposal.payload.get("due")
+            due = datetime.fromisoformat(due_raw) if due_raw else None
+            task = self.task_service.create(
+                int(proposal.payload["owner_id"]),
+                proposal.payload["title"],
+                due,
+                False,
+                None,
+                "proposal",
+                origin_ref=f"proposal:{proposal_id}",
+            )
+            reference = f"task:{task.id}"
         self.repository.resolve(proposal_id, "approved", reference)
         return True
 

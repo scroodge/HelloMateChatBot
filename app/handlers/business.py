@@ -132,6 +132,7 @@ async def business_message_handler(update: Update, context: ContextTypes.DEFAULT
                 reply_fn=owner_reply_fn,
                 sender_is_owner=True,
                 contact_display_name=contact_display_name,
+                owner_user_id=connection.owner_user_id,
             )
             return
 

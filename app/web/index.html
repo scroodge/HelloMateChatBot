@@ -2003,10 +2003,13 @@ function renderLearningProposals(items) {
   const el = document.getElementById('activity-proposals');
   if (!items.length) { card.style.display = 'none'; return; }
   card.style.display = '';
-  const labels = {positive_example: 'новый хороший пример', negative_example: 'пример, которого стоит избегать', style_rule: 'правило стиля', boundary: 'граница общения', fact_confirmation: 'подтверждение факта', fact_correction: 'исправление факта'};
+  const labels = {positive_example: 'новый хороший пример', negative_example: 'пример, которого стоит избегать', style_rule: 'правило стиля', boundary: 'граница общения', fact_confirmation: 'подтверждение факта', fact_correction: 'исправление факта', task_commitment: 'предложенная задача'};
   el.innerHTML = items.map(item => {
     const pending = item.status === 'pending';
-    const proposed = item.payload.rule || item.payload.reply_text || `${item.payload.key}: ${item.payload.value}`;
+    const commitmentText = item.payload.title
+      ? item.payload.title + (item.payload.due ? ' — ' + new Date(item.payload.due).toLocaleString() : '')
+      : null;
+    const proposed = item.payload.rule || item.payload.reply_text || commitmentText || `${item.payload.key}: ${item.payload.value}`;
     const evidence = Object.values(item.evidence || {}).join(' · ');
     const actions = pending ? `<button class="btn btn-sm" style="width:auto" onclick="resolveLearningProposal(${item.id}, 'approve')">Подтвердить</button><button class="btn btn-sm btn-secondary" style="width:auto" onclick="resolveLearningProposal(${item.id}, 'reject')">Отклонить</button>` : '<span class="activity-meta">Подтверждено владельцем</span>';
     return `<div class="activity-row"><span class="activity-mark ${pending ? 'live' : 'ok'}"></span><div class="activity-copy"><div class="activity-title">${activityContact(item)}: ${escHtml(labels[item.kind] || item.kind)}</div><div class="activity-meta">Предложение: ${escHtml(proposed)}</div><div class="activity-meta">Основание: ${escHtml(evidence)}</div><div class="row" style="margin-top:7px;gap:6px">${actions}</div></div></div>`;
