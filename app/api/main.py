@@ -101,6 +101,7 @@ def create_api_app(config: Config, database: Database, processing_status_service
         refresh_interval=config.facts_refresh_interval,
         enabled=config.facts_enabled and config.ai_replies_enabled,
         categories_service=fact_categories_service,
+        embedding_service=embedding_service,
     )
     summary_service = SummaryService(
         memory_service=memory_service,

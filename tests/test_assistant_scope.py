@@ -185,7 +185,8 @@ def test_rosters_list_contacts_only(db) -> None:
 # -- contact-side features refuse to write under an assistant key -------------------------
 
 
-def test_contact_side_writes_refuse_assistant_keys(db) -> None:
+@pytest.mark.asyncio
+async def test_contact_side_writes_refuse_assistant_keys(db) -> None:
     memory = MemoryService(db.memory)
     with pytest.raises(AssistantScopeError):
         memory.add_message_embedding(1, KEY, b"\x00")
@@ -206,7 +207,7 @@ def test_contact_side_writes_refuse_assistant_keys(db) -> None:
         enabled=True,
     )
     with pytest.raises(AssistantScopeError):
-        facts.set_fact(KEY, "city", "Минск")
+        await facts.set_fact(KEY, "city", "Минск")
     assert db.facts.get_facts(KEY) == []
 
 

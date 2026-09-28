@@ -227,6 +227,7 @@ def build_application(config: Config, database: Database, processing_status_serv
         refresh_interval=config.facts_refresh_interval,
         enabled=config.facts_enabled and config.ai_replies_enabled,
         categories_service=fact_categories_service,
+        embedding_service=embedding_service,
     )
     examples_service = ContactExamplesService(database.examples)
     learning_proposals_service = LearningProposalsService(

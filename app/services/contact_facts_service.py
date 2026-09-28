@@ -19,6 +19,7 @@ import re
 from app.database.repositories.facts import ContactFactsRepository
 from app.models.facts import ContactFact
 from app.services.assistant_scope import ensure_contact_key, is_assistant_key
+from app.services.embedding_service import EmbeddingService, batch_cosine_similarity
 from app.services.llm import LLMService, complete_text
 from app.services.memory_service import MemoryService
 from app.services.settings_service import SettingsService
@@ -81,6 +82,10 @@ BUILTIN_LABELS = {
 # Hard cap on how many values a multi-valued fact may accumulate.
 MAX_FACT_VALUES = 15
 REBUILD_BATCH_SIZE = 50
+
+# WI-1.5: an incoming multi-value at or above this similarity to one already stored is treated
+# as the same fact (e.g. "футбол" and "люблю футбол"), on top of the always-on exact match.
+MULTI_VALUE_DEDUP_THRESHOLD = 0.83
 
 _JSON_FENCE = re.compile(r"```(?:json)?\s*(.*?)```", re.DOTALL)
 
@@ -280,6 +285,7 @@ class ContactFactsService:
         refresh_interval: int,
         enabled: bool,
         categories_service=None,
+        embedding_service: EmbeddingService | None = None,
     ) -> None:
         self.repository = repository
         self.memory_service = memory_service
@@ -288,6 +294,7 @@ class ContactFactsService:
         self.refresh_interval = max(1, refresh_interval)
         self.enabled = enabled
         self.categories_service = categories_service
+        self.embedding_service = embedding_service
         self._in_progress: set[int] = set()
         self._tasks: set[asyncio.Task[None]] = set()
 
@@ -404,7 +411,7 @@ class ContactFactsService:
         labels = self._label_map(language)
         return {labels.get(k, k): v for k, v in self.facts_as_dict(user_id).items()}
 
-    def set_fact(
+    async def set_fact(
         self,
         user_id: int,
         key: str,
@@ -413,12 +420,19 @@ class ContactFactsService:
         source_message_id: int | None = None,
         confidence: float = 1.0,
         owner_confirmed: bool = True,
-    ) -> None:
+    ) -> str:
         """Set (single) or append (multi) a fact value.
 
-        For multi keys, value may itself be comma-separated; all items are merged
-        into the existing list (deduped, capped). For single keys the value
-        overwrites.
+        For multi keys, value may itself be comma-separated; all items are merged into the
+        existing list (deduped exactly and, when an embedding service is configured, also by
+        similarity — WI-1.5), then capped. For single keys the value overwrites, unless the
+        active fact is owner-confirmed and this write is not: an owner-confirmed fact is never
+        silently overwritten by a conflicting, less-authoritative value (WI-1.5).
+
+        Returns "stored" (written or reconfirmed), "appended" (a multi-value list grew),
+        "duplicate" (every incoming value already matched one stored, exactly or by
+        similarity), "protected" (an owner-confirmed single fact refused a conflicting
+        write — the active fact is unchanged), or "empty" (nothing left to store).
         """
         ensure_contact_key(user_id)
         allowed = self._allowed_keys()
@@ -431,7 +445,9 @@ class ContactFactsService:
                 incoming = _decode_values(value)
             else:
                 incoming = [value]
-            merged = _dedup(existing + incoming)[:MAX_FACT_VALUES]
+            merged = await self._merge_multi_values(user_id, key, existing, incoming)
+            if merged == existing:
+                return "duplicate" if existing else "empty"
             if merged:
                 self.repository.set_fact(
                     user_id,
@@ -441,17 +457,73 @@ class ContactFactsService:
                     confidence=confidence,
                     owner_confirmed=owner_confirmed,
                 )
-            else:
-                self.repository.delete_fact(user_id, key)
-        else:
-            self.repository.set_fact(
+                return "appended"
+            self.repository.delete_fact(user_id, key)
+            return "empty"
+
+        current = self._current_fact(user_id, key)
+        if (
+            current is not None
+            and current.owner_confirmed
+            and not owner_confirmed
+            and current.value != value
+        ):
+            return "protected"
+        self.repository.set_fact(
+            user_id,
+            key,
+            value,
+            source_message_id=source_message_id,
+            confidence=confidence,
+            owner_confirmed=owner_confirmed,
+        )
+        return "stored"
+
+    async def _merge_multi_values(
+        self, user_id: int, key: str, existing: list[str], incoming: list[str]
+    ) -> list[str]:
+        """Merge ``incoming`` into ``existing``: exact case-insensitive dedup always applies;
+
+        with an embedding service configured, a semantic check additionally catches
+        near-duplicate phrasings of the same value (WI-1.5). Fails open to exact-only
+        matching if the embedding model is unreachable, so a fact write never blocks on it.
+        """
+        combined = _dedup(existing + incoming)
+        if self.embedding_service is None:
+            return combined[:MAX_FACT_VALUES]
+
+        existing_cf = {v.casefold() for v in existing}
+        candidates = [v for v in combined if v.casefold() not in existing_cf]
+        if not candidates:
+            return combined[:MAX_FACT_VALUES]
+
+        pool_vectors: list[bytes] = []
+        try:
+            for pool_value in existing:
+                pool_vectors.append(await self.embedding_service.embed(pool_value))
+        except Exception:
+            logger.warning(
+                "Contact facts dedup: embedding unavailable for contact %s, key %s; "
+                "falling back to exact matching only",
                 user_id,
                 key,
-                value,
-                source_message_id=source_message_id,
-                confidence=confidence,
-                owner_confirmed=owner_confirmed,
             )
+            return combined[:MAX_FACT_VALUES]
+
+        kept: list[str] = []
+        for candidate in candidates:
+            try:
+                candidate_vector = await self.embedding_service.embed(candidate)
+            except Exception:
+                kept.append(candidate)  # can't judge similarity; exact dedup already applied
+                continue
+            scores = batch_cosine_similarity(candidate_vector, pool_vectors) if pool_vectors else []
+            if any(score >= MULTI_VALUE_DEDUP_THRESHOLD for score in scores):
+                continue  # near-duplicate of something already kept
+            kept.append(candidate)
+            pool_vectors.append(candidate_vector)
+
+        return _dedup(existing + kept)[:MAX_FACT_VALUES]
 
     def remove_fact_value(self, user_id: int, key: str, value: str) -> None:
         """Remove a single value from a multi-valued fact (no-op for single keys).
@@ -476,11 +548,15 @@ class ContactFactsService:
         else:
             self.repository.delete_fact(user_id, key)
 
-    def _current_values(self, user_id: int, key: str) -> list[str]:
+    def _current_fact(self, user_id: int, key: str) -> ContactFact | None:
         for f in self.get_facts(user_id):
             if f.key == key:
-                return _decode_values(f.value)
-        return []
+                return f
+        return None
+
+    def _current_values(self, user_id: int, key: str) -> list[str]:
+        fact = self._current_fact(user_id, key)
+        return _decode_values(fact.value) if fact else []
 
     def delete_fact(self, user_id: int, key: str) -> None:
         self.repository.delete_fact(user_id, key)
@@ -552,8 +628,9 @@ class ContactFactsService:
         source_message_id = self._latest_contact_message_id(recent)
         # Merge: owner-approved API writes retain confidence 1.0; extracted facts
         # are attributable to the latest contact message in this extraction window.
+        protected = 0
         for key, value in new_facts.items():
-            self.set_fact(
+            outcome = await self.set_fact(
                 user_id,
                 key,
                 value,
@@ -561,13 +638,16 @@ class ContactFactsService:
                 confidence=0.6,
                 owner_confirmed=False,
             )
+            if outcome == "protected":
+                protected += 1
 
         self.repository.set_meta(user_id, total)
         logger.info(
-            "Facts extracted for contact %s: %d facts, %d updated",
+            "Facts extracted for contact %s: %d facts, %d updated, %d protected",
             user_id,
             len(self.facts_as_dict(user_id)),
             len(new_facts),
+            protected,
         )
 
     async def rebuild(self, user_id: int) -> dict[str, str]:
@@ -615,7 +695,7 @@ class ContactFactsService:
                 ).strip()
                 source_message_id = self._latest_contact_message_id(messages)
                 for key, value in _parse_facts_json(raw, allowed_keys).items():
-                    self.set_fact(
+                    await self.set_fact(
                         user_id,
                         key,
                         value,

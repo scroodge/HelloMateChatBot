@@ -115,7 +115,8 @@ def test_explicit_bad_key_rejected(tmp_path) -> None:
 # ── Integration with ContactFactsService ───────────────────────────────────────
 
 
-def test_custom_key_passes_set_fact(tmp_path) -> None:
+@pytest.mark.asyncio
+async def test_custom_key_passes_set_fact(tmp_path) -> None:
     """ContactFactsService.set_fact should accept auto-derived custom keys."""
     from unittest.mock import MagicMock
 
@@ -136,11 +137,12 @@ def test_custom_key_passes_set_fact(tmp_path) -> None:
             enabled=True,
             categories_service=cats_svc,
         )
-        facts_svc.set_fact(1, key, "Шарик")
+        await facts_svc.set_fact(1, key, "Шарик")
         assert facts_svc.facts_as_dict(1)[key] == "Шарик"
 
 
-def test_unknown_key_still_rejected(tmp_path) -> None:
+@pytest.mark.asyncio
+async def test_unknown_key_still_rejected(tmp_path) -> None:
     """Keys not in KNOWN_KEYS and not in custom categories should be rejected."""
     from unittest.mock import MagicMock
 
@@ -160,7 +162,7 @@ def test_unknown_key_still_rejected(tmp_path) -> None:
             categories_service=cats_svc,
         )
         with pytest.raises(ValueError, match="Unknown fact key"):
-            facts_svc.set_fact(1, "totally_unknown_key", "value")
+            await facts_svc.set_fact(1, "totally_unknown_key", "value")
 
 
 def test_custom_key_in_extraction_prompt(tmp_path) -> None:

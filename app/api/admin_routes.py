@@ -548,7 +548,7 @@ def create_admin_router(
     ) -> dict[str, bool]:
         if learning_proposals_service is None:
             raise HTTPException(status_code=503, detail="Learning proposals are not enabled")
-        if not learning_proposals_service.approve(proposal_id):
+        if not await learning_proposals_service.approve(proposal_id):
             raise HTTPException(status_code=404, detail="Proposal is not pending")
         return {"approved": True}
 
@@ -944,9 +944,13 @@ def create_admin_router(
         if facts_service is None:
             raise HTTPException(status_code=503, detail="Facts service not enabled")
         try:
-            facts_service.set_fact(user_id, key, request.value.strip())
+            outcome = await facts_service.set_fact(user_id, key, request.value.strip())
         except ValueError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
+        if outcome == "protected":
+            # WI-1.5: this call itself is an owner-confirmed write, so "protected" should
+            # never fire here in practice; kept as a safe, explicit result rather than silence.
+            raise HTTPException(status_code=409, detail="Fact write was not applied")
         return facts_service.facts_structured(user_id)
 
     @router.delete("/users/{user_id}/facts/{key}/value")

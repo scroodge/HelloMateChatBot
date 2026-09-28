@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import struct
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
@@ -37,6 +38,20 @@ def _make(tmp_path, *, interval=5, enabled=True, llm_return=None):
         enabled=enabled,
     )
     return svc, memory, llm, db
+
+
+def _pack_vec(values: list[float]) -> bytes:
+    return struct.pack(f"{len(values)}f", *values)
+
+
+class FakeEmbeddingService:
+    """Deterministic vectors for the exact strings a WI-1.5 dedup test controls."""
+
+    def __init__(self, vectors: dict[str, list[float]]) -> None:
+        self._vectors = vectors
+
+    async def embed(self, text: str) -> bytes:
+        return _pack_vec(self._vectors[text])
 
 
 def _fill(memory: MemoryService, user_id: int, n: int) -> None:
@@ -239,18 +254,20 @@ async def test_llm_error_does_not_raise(tmp_path) -> None:
         assert svc.facts_as_dict(1) == {}
 
 
-def test_set_fact_validates_key(tmp_path) -> None:
+@pytest.mark.asyncio
+async def test_set_fact_validates_key(tmp_path) -> None:
     svc, memory, llm, db = _make(tmp_path)
     with db:
         with pytest.raises(ValueError, match="Unknown fact key"):
-            svc.set_fact(1, "unknown_bad_key", "value")
+            await svc.set_fact(1, "unknown_bad_key", "value")
 
 
-def test_manual_set_and_delete(tmp_path) -> None:
+@pytest.mark.asyncio
+async def test_manual_set_and_delete(tmp_path) -> None:
     svc, memory, llm, db = _make(tmp_path)
     with db:
-        svc.set_fact(1, "name", "Вася")
-        svc.set_fact(1, "city", "Гродно")
+        await svc.set_fact(1, "name", "Вася")
+        await svc.set_fact(1, "city", "Гродно")
         assert svc.facts_as_dict(1) == {"name": "Вася", "city": "Гродно"}
         svc.delete_fact(1, "city")
         assert svc.facts_as_dict(1) == {"name": "Вася"}
@@ -258,13 +275,14 @@ def test_manual_set_and_delete(tmp_path) -> None:
         assert svc.facts_as_dict(1) == {}
 
 
-def test_replacing_fact_preserves_temporal_provenance(tmp_path) -> None:
+@pytest.mark.asyncio
+async def test_replacing_fact_preserves_temporal_provenance(tmp_path) -> None:
     svc, _memory, _llm, db = _make(tmp_path)
     with db:
-        svc.set_fact(1, "city", "Минск")
+        await svc.set_fact(1, "city", "Минск")
         first = svc.get_facts(1)[0]
 
-        svc.set_fact(1, "city", "Гродно")
+        await svc.set_fact(1, "city", "Гродно")
         current = svc.get_facts(1)[0]
         history = svc.fact_history(1, "city")
 
@@ -292,84 +310,242 @@ async def test_extracted_fact_records_latest_contact_message_as_source(tmp_path)
 
 
 # ---------------------------------------------------------------------------
+# Conflict protection (WI-1.5): an owner-confirmed single-valued fact is never
+# silently overwritten by a conflicting, less-authoritative write.
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_owner_confirmed_fact_refuses_a_conflicting_auto_extraction(tmp_path) -> None:
+    svc, _memory, _llm, db = _make(tmp_path)
+    with db:
+        await svc.set_fact(1, "city", "Минск", owner_confirmed=True, confidence=1.0)
+
+        outcome = await svc.set_fact(1, "city", "Москва", owner_confirmed=False, confidence=0.6)
+
+        assert outcome == "protected"
+        assert svc.facts_as_dict(1)["city"] == "Минск"  # unchanged
+        assert svc.fact_history(1, "city") == []  # nothing archived: nothing changed
+
+
+@pytest.mark.asyncio
+async def test_a_second_owner_confirmed_write_can_still_change_the_fact(tmp_path) -> None:
+    svc, _memory, _llm, db = _make(tmp_path)
+    with db:
+        await svc.set_fact(1, "city", "Минск", owner_confirmed=True)
+        outcome = await svc.set_fact(1, "city", "Москва", owner_confirmed=True)
+
+        assert outcome == "stored"
+        assert svc.facts_as_dict(1)["city"] == "Москва"
+
+
+@pytest.mark.asyncio
+async def test_an_auto_extraction_may_still_update_a_non_owner_confirmed_fact(tmp_path) -> None:
+    svc, _memory, _llm, db = _make(tmp_path)
+    with db:
+        await svc.set_fact(1, "city", "Минск", owner_confirmed=False, confidence=0.6)
+        outcome = await svc.set_fact(1, "city", "Москва", owner_confirmed=False, confidence=0.6)
+
+        assert outcome == "stored"
+        assert svc.facts_as_dict(1)["city"] == "Москва"
+
+
+@pytest.mark.asyncio
+async def test_reconfirming_the_same_value_is_never_protected(tmp_path) -> None:
+    """Re-observing the identical value is a confirmation, not a conflict."""
+
+    svc, _memory, _llm, db = _make(tmp_path)
+    with db:
+        await svc.set_fact(1, "city", "Минск", owner_confirmed=True, confidence=1.0)
+        outcome = await svc.set_fact(1, "city", "Минск", owner_confirmed=False, confidence=0.6)
+
+        assert outcome == "stored"
+        assert svc.facts_as_dict(1)["city"] == "Минск"
+
+
+@pytest.mark.asyncio
+async def test_extraction_protects_an_owner_confirmed_fact_end_to_end(tmp_path) -> None:
+    """The extraction pipeline itself never overwrites an owner-confirmed fact."""
+
+    svc, memory, _llm, db = _make(tmp_path, interval=1, llm_return={"city": "Москва"})
+    with db:
+        await svc.set_fact(1, "city", "Минск", owner_confirmed=True)
+        memory.record_user_message(1, "Кстати, я переехала")
+        await svc.maybe_extract(1)
+
+        assert svc.facts_as_dict(1)["city"] == "Минск"
+
+
+# ---------------------------------------------------------------------------
 # Multi-valued facts
 # ---------------------------------------------------------------------------
 
 
-def test_multi_builtin_appends(tmp_path) -> None:
+@pytest.mark.asyncio
+async def test_multi_builtin_appends(tmp_path) -> None:
     """interests is a built-in multi key — set_fact appends, not overwrites."""
     svc, memory, llm, db = _make(tmp_path)
     with db:
-        svc.set_fact(1, "interests", "футбол")
-        svc.set_fact(1, "interests", "музыка")
+        await svc.set_fact(1, "interests", "футбол")
+        await svc.set_fact(1, "interests", "музыка")
         structured = svc.facts_structured(1)
         assert structured["interests"]["multi"] is True
         assert structured["interests"]["values"] == ["футбол", "музыка"]
 
 
-def test_multi_dedup_case_insensitive(tmp_path) -> None:
+@pytest.mark.asyncio
+async def test_multi_dedup_case_insensitive(tmp_path) -> None:
     svc, memory, llm, db = _make(tmp_path)
     with db:
-        svc.set_fact(1, "interests", "Футбол")
-        svc.set_fact(1, "interests", "футбол")
+        await svc.set_fact(1, "interests", "Футбол")
+        await svc.set_fact(1, "interests", "футбол")
         assert svc.facts_structured(1)["interests"]["values"] == ["Футбол"]
 
 
-def test_multi_comma_split(tmp_path) -> None:
+@pytest.mark.asyncio
+async def test_multi_comma_split(tmp_path) -> None:
     svc, memory, llm, db = _make(tmp_path)
     with db:
-        svc.set_fact(1, "interests", "футбол, музыка, кино")
+        await svc.set_fact(1, "interests", "футбол, музыка, кино")
         assert svc.facts_structured(1)["interests"]["values"] == ["футбол", "музыка", "кино"]
 
 
-def test_facts_as_dict_joins_multi(tmp_path) -> None:
+@pytest.mark.asyncio
+async def test_facts_as_dict_joins_multi(tmp_path) -> None:
     svc, memory, llm, db = _make(tmp_path)
     with db:
-        svc.set_fact(1, "interests", "футбол")
-        svc.set_fact(1, "interests", "музыка")
-        svc.set_fact(1, "name", "Катя")
+        await svc.set_fact(1, "interests", "футбол")
+        await svc.set_fact(1, "interests", "музыка")
+        await svc.set_fact(1, "name", "Катя")
         flat = svc.facts_as_dict(1)
         assert flat["interests"] == "футбол, музыка"
         assert flat["name"] == "Катя"
 
 
-def test_facts_structured_single(tmp_path) -> None:
+@pytest.mark.asyncio
+async def test_facts_structured_single(tmp_path) -> None:
     svc, memory, llm, db = _make(tmp_path)
     with db:
-        svc.set_fact(1, "name", "Катя")
+        await svc.set_fact(1, "name", "Катя")
         s = svc.facts_structured(1)
         assert s["name"]["multi"] is False
         assert s["name"]["values"] == ["Катя"]
         assert s["name"]["label"] == "Имя"  # localized built-in label
 
 
-def test_remove_fact_value(tmp_path) -> None:
+@pytest.mark.asyncio
+async def test_remove_fact_value(tmp_path) -> None:
     svc, memory, llm, db = _make(tmp_path)
     with db:
-        svc.set_fact(1, "interests", "футбол, музыка, кино")
+        await svc.set_fact(1, "interests", "футбол, музыка, кино")
         svc.remove_fact_value(1, "interests", "музыка")
         assert svc.facts_structured(1)["interests"]["values"] == ["футбол", "кино"]
 
 
-def test_remove_last_value_deletes_key(tmp_path) -> None:
+@pytest.mark.asyncio
+async def test_remove_last_value_deletes_key(tmp_path) -> None:
     svc, memory, llm, db = _make(tmp_path)
     with db:
-        svc.set_fact(1, "interests", "футбол")
+        await svc.set_fact(1, "interests", "футбол")
         svc.remove_fact_value(1, "interests", "футбол")
         assert "interests" not in svc.facts_structured(1)
 
 
-def test_multi_value_cap(tmp_path) -> None:
+@pytest.mark.asyncio
+async def test_multi_value_cap(tmp_path) -> None:
     from app.services.contact_facts_service import MAX_FACT_VALUES
 
     svc, memory, llm, db = _make(tmp_path)
     with db:
         for i in range(MAX_FACT_VALUES + 5):
-            svc.set_fact(1, "interests", f"item{i}")
+            await svc.set_fact(1, "interests", f"item{i}")
         assert len(svc.facts_structured(1)["interests"]["values"]) == MAX_FACT_VALUES
 
 
-def test_custom_multi_category(tmp_path) -> None:
+# ---------------------------------------------------------------------------
+# Multi-value semantic dedup (WI-1.5): beyond exact case-insensitive matching.
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_multi_value_dedup_catches_a_semantic_near_duplicate(tmp_path) -> None:
+    """ "футбол" and "люблю футбол" are the same interest to an embedding model."""
+
+    svc, memory, llm, db = _make(tmp_path)
+    svc.embedding_service = FakeEmbeddingService(
+        {"футбол": [1.0, 0.0], "люблю футбол": [0.99, 0.01]}
+    )
+    with db:
+        await svc.set_fact(1, "interests", "футбол")
+        outcome = await svc.set_fact(1, "interests", "люблю футбол")
+
+        assert outcome == "duplicate"
+        assert svc.facts_structured(1)["interests"]["values"] == ["футбол"]
+
+
+@pytest.mark.asyncio
+async def test_multi_value_dedup_keeps_a_genuinely_different_value(tmp_path) -> None:
+    svc, memory, llm, db = _make(tmp_path)
+    svc.embedding_service = FakeEmbeddingService({"футбол": [1.0, 0.0], "музыка": [0.0, 1.0]})
+    with db:
+        await svc.set_fact(1, "interests", "футбол")
+        outcome = await svc.set_fact(1, "interests", "музыка")
+
+        assert outcome == "appended"
+        assert svc.facts_structured(1)["interests"]["values"] == ["футбол", "музыка"]
+
+
+@pytest.mark.asyncio
+async def test_multi_value_dedup_catches_a_near_duplicate_among_several_new_values(
+    tmp_path,
+) -> None:
+    """A candidate can also match one already accepted earlier in the same call."""
+
+    svc, memory, llm, db = _make(tmp_path)
+    svc.embedding_service = FakeEmbeddingService(
+        {"футбол": [1.0, 0.0], "люблю футбол": [0.99, 0.01], "музыка": [0.0, 1.0]}
+    )
+    with db:
+        outcome = await svc.set_fact(1, "interests", "футбол, люблю футбол, музыка")
+
+        assert outcome == "appended"
+        assert svc.facts_structured(1)["interests"]["values"] == ["футбол", "музыка"]
+
+
+@pytest.mark.asyncio
+async def test_multi_value_dedup_falls_back_to_exact_matching_on_embedding_failure(
+    tmp_path,
+) -> None:
+    """A model outage never blocks a fact write (fail-open, as elsewhere in the codebase)."""
+
+    svc, memory, llm, db = _make(tmp_path)
+    broken = MagicMock()
+    broken.embed = AsyncMock(side_effect=RuntimeError("model down"))
+    svc.embedding_service = broken
+    with db:
+        await svc.set_fact(1, "interests", "футбол")
+        outcome = await svc.set_fact(1, "interests", "музыка")
+
+        assert outcome == "appended"
+        assert svc.facts_structured(1)["interests"]["values"] == ["футбол", "музыка"]
+
+
+@pytest.mark.asyncio
+async def test_multi_value_dedup_without_an_embedding_service_is_exact_only(tmp_path) -> None:
+    """Default construction: only exact case-insensitive dedup applies (unchanged behavior)."""
+
+    svc, memory, llm, db = _make(tmp_path)
+    assert svc.embedding_service is None
+    with db:
+        await svc.set_fact(1, "interests", "футбол")
+        outcome = await svc.set_fact(1, "interests", "люблю футбол")  # not an exact match
+
+        assert outcome == "appended"
+        assert svc.facts_structured(1)["interests"]["values"] == ["футбол", "люблю футбол"]
+
+
+@pytest.mark.asyncio
+async def test_custom_multi_category(tmp_path) -> None:
     from app.services.fact_categories_service import FactCategoriesService
 
     db = Database(f"sqlite:///{tmp_path / 'facts.db'}")
@@ -388,12 +564,13 @@ def test_custom_multi_category(tmp_path) -> None:
             enabled=True,
             categories_service=cats,
         )
-        svc.set_fact(1, fav_key, "суши")
-        svc.set_fact(1, fav_key, "Матрица")
+        await svc.set_fact(1, fav_key, "суши")
+        await svc.set_fact(1, fav_key, "Матрица")
         assert svc.facts_structured(1)[fav_key]["values"] == ["суши", "Матрица"]
 
 
-def test_facts_for_prompt_uses_labels(tmp_path) -> None:
+@pytest.mark.asyncio
+async def test_facts_for_prompt_uses_labels(tmp_path) -> None:
     """The reply prompt must see human labels, not raw slugs."""
     from app.services.fact_categories_service import FactCategoriesService
 
@@ -414,9 +591,9 @@ def test_facts_for_prompt_uses_labels(tmp_path) -> None:
             enabled=True,
             categories_service=cats,
         )
-        svc.set_fact(1, "name", "Ирина")
-        svc.set_fact(1, fav_key, "безе")
-        svc.set_fact(1, dislike_key, "шоколадный торт, клубнику со сметаной")
+        await svc.set_fact(1, "name", "Ирина")
+        await svc.set_fact(1, fav_key, "безе")
+        await svc.set_fact(1, dislike_key, "шоколадный торт, клубнику со сметаной")
 
         prompt_facts = svc.facts_for_prompt(1, "ru")
         # Built-in localized + custom labels, no raw slugs
@@ -463,10 +640,11 @@ async def test_extraction_appends_multi(tmp_path) -> None:
         assert svc.facts_structured(1)["interests"]["values"] == ["футбол", "музыка"]
 
 
-def test_clear_facts_resets_extraction_watermark(tmp_path) -> None:
+@pytest.mark.asyncio
+async def test_clear_facts_resets_extraction_watermark(tmp_path) -> None:
     svc, memory, llm, db = _make(tmp_path)
     with db:
-        svc.set_fact(1, "name", "Ошибочное имя")
+        await svc.set_fact(1, "name", "Ошибочное имя")
         db.facts.set_meta(1, 100)
 
         svc.clear_facts(1)
@@ -488,7 +666,7 @@ async def test_rebuild_reextracts_full_history_in_batches(tmp_path, monkeypatch)
     )
     with db:
         _fill(memory, 1, 8)
-        svc.set_fact(1, "name", "Имя неизвестно")
+        await svc.set_fact(1, "name", "Имя неизвестно")
         db.facts.set_meta(1, 8)
 
         result = await svc.rebuild(1)

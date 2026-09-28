@@ -40,7 +40,7 @@ class LearningProposalsService:
     def list_reviewable(self) -> list[LearningProposal]:
         return self.repository.list_reviewable()
 
-    def approve(self, proposal_id: int) -> bool:
+    async def approve(self, proposal_id: int) -> bool:
         proposal = self.repository.get(proposal_id)
         if proposal is None or proposal.status != "pending":
             return False
@@ -54,7 +54,7 @@ class LearningProposalsService:
             )
             reference = f"example:{example.id}"
         elif proposal.kind in _FACT_KINDS:
-            self.facts_service.set_fact(
+            await self.facts_service.set_fact(
                 proposal.user_id,
                 proposal.payload["key"],
                 proposal.payload["value"],
