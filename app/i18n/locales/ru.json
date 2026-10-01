@@ -143,6 +143,7 @@
   "task_resume_nothing_due": "Просроченных задач нет.",
   "assistant.task.auto_paused": "⏸ Напоминания остались без ответа, поэтому я поставил их на паузу. Любая команда /task или /resume вернёт их.",
   "assistant.task.evening_header": "🌙 Итоги дня: не закрыто задач — {count}",
+  "assistant.task.evening_weather": "Погода сейчас: {weather}",
   "assistant.task.evening_line": "#{id} {when} — {title}",
   "assistant.task.evening_legend": "✅ Готово · ➡️ На завтра · 🗑 Удалить",
   "task_tomorrow_ok": "➡️ Перенёс #{id} «{title}» на завтра.",

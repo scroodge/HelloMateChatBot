@@ -906,6 +906,49 @@ async def test_the_evening_digest_lists_overdue_tasks_once_per_local_day(env) ->
 
 
 @pytest.mark.asyncio
+async def test_the_evening_digest_includes_a_weather_line_when_configured(env) -> None:
+    """WI-3.13."""
+
+    add_overdue(env, "давно")
+    weather = MagicMock()
+    weather.current_summary = AsyncMock(return_value="18°C, ясно")
+    env.executor.weather_service = weather
+
+    env.clock.set(EVENING)
+    await env.tick()
+
+    ((_, text, _),) = digests(env)
+    assert "Погода сейчас: 18°C, ясно" in text
+    weather.current_summary.assert_awaited_once_with("ru")
+
+
+@pytest.mark.asyncio
+async def test_the_evening_digest_has_no_weather_line_by_default(env) -> None:
+    add_overdue(env, "давно")
+
+    env.clock.set(EVENING)
+    await env.tick()
+
+    ((_, text, _),) = digests(env)
+    assert "Погода сейчас" not in text
+
+
+@pytest.mark.asyncio
+async def test_a_failed_weather_lookup_never_breaks_the_digest(env) -> None:
+    add_overdue(env, "давно")
+    weather = MagicMock()
+    weather.current_summary = AsyncMock(side_effect=RuntimeError("network down"))
+    env.executor.weather_service = weather
+
+    env.clock.set(EVENING)
+    await env.tick()
+
+    ((_, text, _),) = digests(env)
+    assert "не закрыто задач" in text  # the digest still sent
+    assert "Погода сейчас" not in text
+
+
+@pytest.mark.asyncio
 async def test_one_digest_per_day_across_restarts(env) -> None:
     add_overdue(env, "давно")
     env.clock.set(EVENING)

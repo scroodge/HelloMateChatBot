@@ -371,6 +371,7 @@ def build_application(config: Config, database: Database, processing_status_serv
         settings=assistant_settings,
         clock=assistant_clock,
         on_followup_sent=assistant_pause_service.on_followup_sent,
+        weather_service=weather_service,
     )
     assistant_heartbeat_service = AssistantHeartbeatService(
         tasks=assistant_task_service,

@@ -99,6 +99,28 @@ class WeatherService:
             logger.exception("Failed to fetch weather for %s", self.city)
             return None
 
+    async def current_summary(self, language: str = "ru") -> str | None:
+        """A short, owner-facing weather line (WI-3.13), e.g. for a digest.
+
+        Unlike ``get_context()``, this has no LLM-facing instruction sentence tacked on —
+        it is meant to be shown to the owner directly, not injected into a model prompt.
+        """
+
+        try:
+            location = await self._resolve_location(language)
+            forecast = await self._fetch_forecast(location)
+        except Exception:
+            logger.exception("Failed to fetch weather for %s", self.city)
+            return None
+        descriptions = _WMO_DESCRIPTIONS_RU if language == "ru" else _WMO_DESCRIPTIONS_EN
+        current = forecast.get("current", {})
+        temp = current.get("temperature_2m")
+        code = current.get("weather_code")
+        if temp is None:
+            return None
+        condition = descriptions.get(int(code), "") if code is not None else ""
+        return f"{temp}°C, {condition}" if condition else f"{temp}°C"
+
     async def _resolve_location(self, language: str) -> _CityLocation:
         if self._location is not None:
             return self._location
@@ -159,7 +181,11 @@ class WeatherService:
 
         current_temp = current.get("temperature_2m")
         current_code = current.get("weather_code")
-        current_condition = descriptions.get(int(current_code), "unknown") if current_code is not None else "unknown"
+        current_condition = (
+            descriptions.get(int(current_code), "unknown")
+            if current_code is not None
+            else "unknown"
+        )
 
         rain_slots = self._rain_slots(hourly, now, descriptions)
         if language == "ru":
@@ -177,7 +203,9 @@ class WeatherService:
         )
         if rain_slots:
             return f"{header} Precipitation today: {rain_slots}. Use these facts in your reply."
-        return f"{header} No significant precipitation expected today. Use these facts in your reply."
+        return (
+            f"{header} No significant precipitation expected today. Use these facts in your reply."
+        )
 
     def _rain_slots(
         self,

@@ -18,7 +18,7 @@ import secrets
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import datetime, time, timedelta
-from typing import Literal, Protocol
+from typing import Any, Literal, Protocol
 from zoneinfo import ZoneInfo
 
 from sqlalchemy.exc import OperationalError
@@ -104,6 +104,7 @@ class ActionExecutor:
         clock: Clock | None = None,
         on_followup_sent: Callable[[int], Awaitable[None] | None] | None = None,
         sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
+        weather_service: Any | None = None,
     ) -> None:
         self.tasks = tasks
         self.repository = tasks.repository
@@ -113,6 +114,7 @@ class ActionExecutor:
         self.clock = clock or SystemClock()
         self.on_followup_sent = on_followup_sent
         self._sleep = sleep
+        self.weather_service = weather_service  # WI-3.13; None = no weather line in the digest
 
     # ------------------------------------------------------------------
     # Admission: pause, blocked, quiet hours, cap
@@ -309,7 +311,13 @@ class ActionExecutor:
 
         now = self.clock.now()
         ctx = TickContext(owner_id, now, run_id, lang, tuple(tasks))
-        text, buttons = self._render_evening(tasks, owner_id, lang)
+        weather = None
+        if self.weather_service is not None:
+            try:
+                weather = await self.weather_service.current_summary(lang)
+            except Exception:
+                logger.exception("Evening digest weather lookup failed for owner %s", owner_id)
+        text, buttons = self._render_evening(tasks, owner_id, lang, weather)
         try:
             await asyncio.wait_for(
                 self.notifier.send(owner_id, text, buttons), timeout=self.SEND_TIMEOUT
@@ -328,12 +336,18 @@ class ActionExecutor:
         return True
 
     def _render_evening(
-        self, tasks: list[AssistantTask], owner_id: int, lang: str
+        self,
+        tasks: list[AssistantTask],
+        owner_id: int,
+        lang: str,
+        weather: str | None = None,
     ) -> tuple[str, list[list[Button]]]:
         zone = self.tasks.owner_zone(owner_id)
         now = self.clock.now()
         shown = tasks[: self.DIGEST_SHOWN]
         lines = [translate("assistant.task.evening_header", lang, count=len(tasks))]
+        if weather:
+            lines.append(translate("assistant.task.evening_weather", lang, weather=weather))
         for task in shown:
             when = format_local(task.due_at, zone, lang, now) if task.due_at else ""
             lines.append(

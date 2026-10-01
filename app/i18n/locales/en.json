@@ -143,6 +143,7 @@
   "task_resume_nothing_due": "No overdue tasks.",
   "assistant.task.auto_paused": "⏸ Reminders went unanswered, so I paused them. Any /task command or /resume brings them back.",
   "assistant.task.evening_header": "🌙 End of day: open tasks — {count}",
+  "assistant.task.evening_weather": "Weather now: {weather}",
   "assistant.task.evening_line": "#{id} {when} — {title}",
   "assistant.task.evening_legend": "✅ Done · ➡️ Tomorrow · 🗑 Delete",
   "task_tomorrow_ok": "➡️ Moved #{id} \"{title}\" to tomorrow.",

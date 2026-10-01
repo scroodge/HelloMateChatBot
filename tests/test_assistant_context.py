@@ -80,6 +80,7 @@ def test_block_order_snapshot() -> None:
         directives=["Отвечай кратко."],
         memories=["Дочь зовут Варя."],
         search_results=["Курс доллара 3.2 (example.com)"],
+        notes=["Любимый ресторан — Февраль."],
         open_tasks=[
             task(3, "без срока"),
             task(2, "завтра", local(2026, 9, 27, 9, 0)),
@@ -92,6 +93,7 @@ def test_block_order_snapshot() -> None:
         "Standing instructions from the owner:\n- Отвечай кратко.\n\n"
         "Web search results:\n- Курс доллара 3.2 (example.com)\n\n"
         "What you know about the owner:\n- Дочь зовут Варя.\n\n"
+        "Notes the owner saved with /remember:\n- Любимый ресторан — Февраль.\n\n"
         "The owner's open tasks:\n"
         "- #1 Sat 26 Sep 13:00 (overdue): просроченная\n"
         "- #2 Sun 27 Sep 09:00: завтра\n"
@@ -105,6 +107,7 @@ def test_block_order_snapshot() -> None:
         "directives",
         "search",
         "memory",
+        "notes",
         "tasks",
     ]
 
