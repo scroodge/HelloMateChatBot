@@ -29,6 +29,7 @@ from app.services.fine_tuning_gate_service import FineTuningGateService
 from app.services.greeting_rules_service import GreetingRulesService
 from app.services.greeting_service import GreetingService
 from app.services.learning_proposals_service import LearningProposalsService
+from app.services.llm_model_settings import LlmModelSettings, sanitize_model_name
 from app.services.memory_service import MemoryService
 from app.services.model_decision_service import ModelDecisionService
 from app.services.mood_service import MoodService
@@ -45,6 +46,9 @@ from app.services.suggestions_service import SuggestionsService
 from app.services.summary_service import SummaryService
 
 logger = logging.getLogger(__name__)
+
+# The model picker asks the Ollama server for its tags; a slow server must not hang the console.
+LLM_MODEL_CHECK_TIMEOUT_SECONDS = 10.0
 
 
 async def _send_document_via_bot(
@@ -114,6 +118,11 @@ class UserSettingsWriteRequest(BaseModel):
 
 class ContactFactWriteRequest(BaseModel):
     value: str
+
+
+class LlmModelWriteRequest(BaseModel):
+    # Empty string clears the override and falls back to LLM_MODEL from the environment.
+    model: str = ""
 
 
 class FactCategoryWriteRequest(BaseModel):
@@ -219,6 +228,8 @@ def create_admin_router(
     shadow_review_service: ShadowReviewService | None = None,
     model_decision_service: ModelDecisionService | None = None,
     fine_tuning_gate_service: FineTuningGateService | None = None,
+    llm_model_settings: LlmModelSettings | None = None,
+    llm_model_provider: object | None = None,
     *,
     mini_app_dev: bool = False,
     dev_user_id: int | None = None,
@@ -1282,6 +1293,89 @@ def create_admin_router(
         """Set a global bot setting."""
         settings_service.set_bot_setting(key, value)
         return {"key": key, "value": value}
+
+    # -----------------------------------------------------------------------
+    # Chat model picker (Mini App): runtime override of LLM_MODEL
+    # -----------------------------------------------------------------------
+
+    async def _available_llm_models() -> list[str]:
+        """Model tags from the Ollama server; an empty list means "could not ask"."""
+
+        list_models = getattr(llm_model_provider, "list_models", None)
+        if list_models is None:
+            return []
+        try:
+            names = await asyncio.wait_for(list_models(), timeout=LLM_MODEL_CHECK_TIMEOUT_SECONDS)
+        except Exception as exc:
+            logger.warning("Could not list Ollama models: %s", type(exc).__name__)
+            return []
+        return [name for name in names if isinstance(name, str)]
+
+    async def _llm_model_exists(model: str) -> bool | None:
+        """True/False when the server answers, None when it could not be asked."""
+
+        exists = getattr(llm_model_provider, "model_exists", None)
+        if exists is None:
+            return None
+        try:
+            return bool(
+                await asyncio.wait_for(exists(model), timeout=LLM_MODEL_CHECK_TIMEOUT_SECONDS)
+            )
+        except Exception as exc:
+            logger.warning("Could not verify Ollama model %r: %s", model, type(exc).__name__)
+            return None
+
+    @router.get("/llm/model")
+    async def get_llm_model(caller_id: int = AdminUser) -> dict[str, Any]:
+        """Return the effective chat model plus the tags the Ollama server offers."""
+
+        if llm_model_settings is None:
+            raise HTTPException(status_code=503, detail="LLM model settings are not enabled.")
+        override = llm_model_settings.override()
+        current = llm_model_settings.current()
+        return {
+            "provider": getattr(llm_model_provider, "provider_name", ""),
+            "default_model": llm_model_settings.default_model,
+            "override": override,
+            "current_model": current,
+            "available": await _available_llm_models(),
+            "exists": await _llm_model_exists(current),
+        }
+
+    @router.put("/llm/model")
+    async def set_llm_model(
+        request: LlmModelWriteRequest, caller_id: int = AdminUser
+    ) -> dict[str, Any]:
+        """Switch the chat model for contacts (and for an inheriting assistant).
+
+        An unknown tag is rejected so a typo cannot silently break reply generation; a server
+        that cannot be asked still accepts the value (``exists`` is then null).
+        """
+
+        if llm_model_settings is None:
+            raise HTTPException(status_code=503, detail="LLM model settings are not enabled.")
+        raw = request.model.strip()
+        model = sanitize_model_name(raw)
+        if raw and not model:
+            raise HTTPException(
+                status_code=422,
+                detail="Модель должна быть одним тегом без пробелов (до 128 символов).",
+            )
+        exists: bool | None = None
+        if model:
+            exists = await _llm_model_exists(model)
+            if exists is False:
+                raise HTTPException(
+                    status_code=422,
+                    detail=f"Модель «{model}» не найдена на сервере Ollama.",
+                )
+        current = llm_model_settings.set(model)
+        return {
+            "default_model": llm_model_settings.default_model,
+            "override": model,
+            "current_model": current,
+            "exists": exists,
+        }
 
     # -----------------------------------------------------------------------
     # 7D: Stats

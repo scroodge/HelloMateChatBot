@@ -231,10 +231,11 @@ chmod +x update.sh
 | `MEMORY_WINDOW_SIZE` | `20` | Conversation memory window |
 | `LLM_PROVIDER` | `ollama` | `ollama` or `openai` |
 | `LLM_BASE_URL` | `http://localhost:11434` | LLM API base URL |
-| `LLM_MODEL` | `llama3.2` | Chat model name |
+| `LLM_MODEL` | `llama3.2` | Chat model name; the Mini App "Модель LLM" card can override it at runtime (setting `llm_model`) |
 | `LLM_EMBEDDING_MODEL` | `bge-m3:latest` | Embedding model for RAG (`/remember`) and semantic recall |
 | `LLM_API_KEY` | empty | API key for cloud provider |
 | `LLM_MAX_TOKENS` | `512` | Max response tokens |
+| `LLM_THINK` | `false` | Ollama `think` flag for reasoning models; keep `false` so hidden reasoning does not consume the reply budget |
 | `CONTEXT_TOKEN_BUDGET` | `4000` | Maximum estimated input tokens for reply context |
 | `LLM_TEMPERATURE` | `0.7` | Sampling temperature (0.0–2.0); lower = more focused, less rambling |
 | `AI_REPLIES_ENABLED` | `false` | Enable AI replies after greeting |

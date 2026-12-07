@@ -69,6 +69,16 @@ class ResilientHttpClient:
         response.raise_for_status()
         return response
 
+    async def post_once(self, url: str, **kwargs: Any) -> httpx.Response:
+        """One POST for administrative checks: no retry, no circuit breaker.
+
+        Callers inspect ``HTTPStatusError.status_code`` (a missing model is a 404, not an outage).
+        """
+
+        response = await self._get_client().post(url, **kwargs)
+        response.raise_for_status()
+        return response
+
     async def aclose(self) -> None:
         if self._client is None:
             return

@@ -5,6 +5,7 @@ from __future__ import annotations
 import httpx
 import pytest
 
+from app.models.generation import GenerationRequest
 from app.services.llm.http_client import ProviderRequestError
 from app.services.llm.ollama_provider import OllamaProvider
 from app.services.llm.openai_provider import OpenAIProvider
@@ -395,3 +396,103 @@ async def test_openai_stop_sequences_default_for_contacts_and_none_for_the_assis
     assistant = OpenAIProvider("https://api.openai.com", "gpt-4o-mini", "k", 10, stop_sequences=())
     await assistant.complete([{"role": "user", "content": "hi"}])
     assert "stop" not in seen["json"]
+
+
+def _generation_request() -> GenerationRequest:
+    return GenerationRequest([{"role": "user", "content": "hi"}], "reply", None, "v1", "v1")
+
+
+@pytest.mark.asyncio
+async def test_ollama_model_resolver_switches_the_requested_model(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    seen: dict = {}
+
+    class MockClient:
+        async def post(self, url: str, json: dict) -> httpx.Response:
+            seen["json"] = json
+            return httpx.Response(
+                200, request=httpx.Request("POST", url), json={"message": {"content": "ok"}}
+            )
+
+    monkeypatch.setattr(httpx, "AsyncClient", lambda **kwargs: MockClient())
+    provider = OllamaProvider(
+        "http://o",
+        "qwen2.5:14b",
+        10,
+        model_resolver=lambda: "qwen3.5:9b-offtech-16k",
+    )
+    result = await provider.generate(_generation_request())
+    assert seen["json"]["model"] == "qwen3.5:9b-offtech-16k"
+    assert result.model == "qwen3.5:9b-offtech-16k"
+
+
+@pytest.mark.asyncio
+async def test_ollama_model_resolver_failure_falls_back_to_the_configured_model(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    seen: dict = {}
+
+    class MockClient:
+        async def post(self, url: str, json: dict) -> httpx.Response:
+            seen["json"] = json
+            return httpx.Response(
+                200, request=httpx.Request("POST", url), json={"message": {"content": "ok"}}
+            )
+
+    def broken() -> str:
+        raise RuntimeError("db is gone")
+
+    monkeypatch.setattr(httpx, "AsyncClient", lambda **kwargs: MockClient())
+    result = await OllamaProvider("http://o", "llama3.2", 10, model_resolver=broken).generate(
+        _generation_request()
+    )
+    assert seen["json"]["model"] == "llama3.2"
+    assert result.model == "llama3.2"
+
+
+@pytest.mark.asyncio
+async def test_ollama_think_flag_is_sent_only_when_configured(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    seen: list[dict] = []
+
+    class MockClient:
+        async def post(self, url: str, json: dict) -> httpx.Response:
+            seen.append(json)
+            return httpx.Response(
+                200, request=httpx.Request("POST", url), json={"message": {"content": "ok"}}
+            )
+
+    monkeypatch.setattr(httpx, "AsyncClient", lambda **kwargs: MockClient())
+    await OllamaProvider("http://o", "m", 10, think=False).generate(_generation_request())
+    await OllamaProvider("http://o", "m", 10).generate(_generation_request())
+    await OllamaProvider("http://o", "m", 10, think=True).generate(_generation_request())
+    assert seen[0]["think"] is False
+    assert "think" not in seen[1]
+    assert seen[2]["think"] is True
+
+
+@pytest.mark.asyncio
+async def test_ollama_lists_tags_and_detects_a_missing_model(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    class MockClient:
+        async def get(self, url: str, **kwargs) -> httpx.Response:
+            assert url.endswith("/api/tags")
+            body = {"models": [{"name": "b:1"}, {"name": "a:1"}, {"model": "a:1"}, {"bad": 1}]}
+            return httpx.Response(200, request=httpx.Request("GET", url), json=body)
+
+        async def post(self, url: str, json: dict) -> httpx.Response:
+            assert url.endswith("/api/show")
+            if json["model"] == "missing:1":
+                return httpx.Response(
+                    404, request=httpx.Request("POST", url), json={"error": "not found"}
+                )
+            return httpx.Response(200, request=httpx.Request("POST", url), json={"details": {}})
+
+    monkeypatch.setattr(httpx, "AsyncClient", lambda **kwargs: MockClient())
+    provider = OllamaProvider("http://o", "m", 10)
+    assert await provider.list_models() == ["a:1", "b:1"]
+    assert await provider.model_exists("a:1") is True
+    assert await provider.model_exists("missing:1") is False

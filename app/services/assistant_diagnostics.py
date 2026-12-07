@@ -62,6 +62,17 @@ class ProviderInfo:
     name: str
     model: str
     separate: bool = True
+    # The Mini App can switch the Ollama model at runtime; the report shows the effective tag.
+    model_resolver: Callable[[], str] | None = None
+
+    @property
+    def current_model(self) -> str:
+        if self.model_resolver is None:
+            return self.model
+        try:
+            return self.model_resolver() or self.model
+        except Exception:
+            return self.model
 
 
 def describe_error(exc: BaseException) -> str:
@@ -183,7 +194,7 @@ class AssistantDiagnostics:
 
     async def _ping(self, info: ProviderInfo) -> Check:
         name = f"llm_{info.pillar}"
-        params = {"provider": info.name, "model": info.model}
+        params = {"provider": info.name, "model": info.current_model}
         if info.pillar == "assistant" and not info.separate:
             return Check(name, "info", "llm_inherited", params)
         health = getattr(info.provider, "health", lambda: {})()

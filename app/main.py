@@ -98,6 +98,7 @@ from app.services.greeting_service import GreetingService
 from app.services.learning_proposals_service import LearningProposalsService
 from app.services.llm import LLMService
 from app.services.llm.factory import build_fallback_llm_provider, build_llm_provider
+from app.services.llm_model_settings import LlmModelSettings
 from app.services.local_model_priority import LocalModelPriorityGate
 from app.services.memory_service import MemoryService
 from app.services.mood_service import MoodService
@@ -158,11 +159,13 @@ def build_application(config: Config, database: Database, processing_status_serv
         config.default_language,
         config.greeting_hour,
     )
+    # The owner can switch the Ollama chat model in the Mini App; ``LLM_MODEL`` stays the fallback.
+    llm_model_settings = LlmModelSettings(settings_service, config.llm_model)
     starter_service = ConversationStarterService(config.conversation_starters_path)
     profile_service = ProfileService(database.profiles, config.timezone_name)
     mood_service = MoodService(database.moods)
     memory_service = MemoryService(database.memory, config.memory_window_size)
-    llm_provider = build_llm_provider(config)
+    llm_provider = build_llm_provider(config, model_resolver=llm_model_settings.current)
     fallback_llm_provider = build_fallback_llm_provider(config)
     # The assistant has its own provider group (ADR 0003): it may run on a different model, or
     # even a different provider, without touching what contacts use. When it is NOT explicitly
@@ -177,7 +180,13 @@ def build_application(config: Config, database: Database, processing_status_serv
     llm_service = LLMService(
         llm_provider, database.feedback, fallback_llm_provider, priority_gate=priority_gate
     )
-    assistant_llm_provider = build_llm_provider(config, "assistant")
+    assistant_llm_provider = build_llm_provider(
+        config,
+        "assistant",
+        # Only when the assistant inherits the global group: an explicit ASSISTANT_LLM_* group
+        # keeps its own model (ADR 0003).
+        model_resolver=None if config.assistant_llm_explicit else llm_model_settings.current,
+    )
     assistant_fallback_provider = build_fallback_llm_provider(config, "assistant")
     assistant_llm_service = LLMService(
         assistant_llm_provider,
@@ -430,13 +439,22 @@ def build_application(config: Config, database: Database, processing_status_serv
     application.bot_data["assistant_diagnostics"] = AssistantDiagnostics(
         database=database,
         providers=[
-            ProviderInfo("contacts", llm_provider, config.llm_provider, config.llm_model),
+            ProviderInfo(
+                "contacts",
+                llm_provider,
+                config.llm_provider,
+                config.llm_model,
+                model_resolver=llm_model_settings.current,
+            ),
             ProviderInfo(
                 "assistant",
                 assistant_llm_provider,
                 config.assistant_llm_provider,
                 config.assistant_llm_model,
                 separate=config.assistant_llm_explicit,
+                model_resolver=(
+                    None if config.assistant_llm_explicit else llm_model_settings.current
+                ),
             ),
         ],
         embedding_model=config.llm_embedding_model,
@@ -457,6 +475,7 @@ def build_application(config: Config, database: Database, processing_status_serv
     application.bot_data["event_service"] = event_service
     application.bot_data["rag_service"] = rag_service
     application.bot_data["llm_provider"] = llm_provider
+    application.bot_data["llm_model_settings"] = llm_model_settings
     application.bot_data["llm_providers_to_close"] = [
         provider
         for provider in (

@@ -146,6 +146,9 @@ class Config:
     llm_timeout_seconds: float
     llm_max_concurrency: int
     llm_max_retries: int
+    # Ollama "think" flag for thinking-capable models (Qwen3.x). Off by default: the reply
+    # budget is small, so hidden reasoning would consume it and leave the visible answer empty.
+    llm_think: bool
     llm_fallback_provider: str
     llm_fallback_base_url: str
     llm_fallback_model: str
@@ -260,6 +263,7 @@ class Config:
         llm_max_retries = int(os.getenv("LLM_MAX_RETRIES", "1"))
         if llm_max_retries < 0:
             raise ConfigError("LLM_MAX_RETRIES must be >= 0.")
+        llm_think = _parse_bool(os.getenv("LLM_THINK", ""), default=False)
         llm_fallback_provider = os.getenv("LLM_FALLBACK_PROVIDER", "").strip().lower()
         if llm_fallback_provider and llm_fallback_provider not in {"ollama", "openai"}:
             raise ConfigError("LLM_FALLBACK_PROVIDER must be ollama, openai, or empty.")
@@ -355,6 +359,7 @@ class Config:
             llm_timeout_seconds=llm_timeout_seconds,
             llm_max_concurrency=llm_max_concurrency,
             llm_max_retries=llm_max_retries,
+            llm_think=llm_think,
             llm_fallback_provider=llm_fallback_provider,
             llm_fallback_base_url=llm_fallback_base_url,
             llm_fallback_model=llm_fallback_model,

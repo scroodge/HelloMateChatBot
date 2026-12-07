@@ -896,6 +896,19 @@
       </select>
     </div>
     <div class="card">
+      <div class="card-title">Модель LLM</div>
+      <p style="font-size:13px;color:var(--hint);margin:0 0 10px">
+        Чат-модель Ollama для ответов контактам и ассистенту.<br>
+        Применяется в течение ~5 секунд, перезапуск не нужен.
+      </p>
+      <label>Модель</label>
+      <select id="llm-model-select" onchange="saveLlmModel()"></select>
+      <div class="activity-meta" id="llm-model-meta" style="margin-top:8px">Загрузка...</div>
+      <div style="margin-top:10px">
+        <button class="btn btn-secondary" onclick="resetLlmModel()">Сбросить к .env</button>
+      </div>
+    </div>
+    <div class="card">
       <div class="card-title">Глобальные настройки бота</div>
       <div id="global-settings-list"><div class="spinner">Загрузка...</div></div>
     </div>
@@ -1020,7 +1033,7 @@ function showPage(name) {
   if (name === 'activity')    loadActivity();
   if (name === 'tasks')       loadTasksPage();
   if (name === 'stats')       loadStats();
-  if (name === 'settings')    loadGlobalSettings();
+  if (name === 'settings')    { loadGlobalSettings(); loadLlmModel(); }
   if (name === 'candidates')  loadEvalCandidates();
   if (name === 'playground')  loadPlaygroundContacts();
 }
@@ -2550,6 +2563,58 @@ async function loadStats() {
     document.getElementById('stat-totals').innerHTML = `<div class="error" style="grid-column:1/-1">${e.message}</div>`;
     document.getElementById('stat-contacts').innerHTML = '';
   }
+}
+
+// ── Chat model (Mini App override of .env LLM_MODEL) ─────────────────────────
+
+async function loadLlmModel() {
+  const select = document.getElementById('llm-model-select');
+  const meta = document.getElementById('llm-model-meta');
+  if (!select || !meta) return;
+  try {
+    const data = await get('/admin/llm/model');
+    const available = data.available || [];
+    const current = data.current_model || '';
+    const names = available.slice();
+    if (current && !names.includes(current)) names.unshift(current);
+    select.innerHTML = names.map(name => {
+      const missing = current === name && !available.includes(name);
+      const label = missing ? `${name} (нет на сервере)` : name;
+      return `<option value="${escHtml(name)}"${name === current ? ' selected' : ''}>${escHtml(label)}</option>`;
+    }).join('');
+    select.disabled = names.length === 0;
+    const parts = [`сейчас: ${current}`];
+    parts.push(data.override ? 'задано в Mini App' : `по умолчанию из .env: ${data.default_model}`);
+    if (data.exists === false) parts.push('⚠ этой модели нет на сервере');
+    else if (data.exists === null) parts.push('сервер не ответил на проверку');
+    meta.textContent = parts.join(' · ');
+  } catch(e) {
+    select.innerHTML = '';
+    select.disabled = true;
+    meta.textContent = 'Не удалось загрузить модели: ' + (e && e.message ? e.message : e);
+  }
+}
+
+async function saveLlmModel() {
+  const select = document.getElementById('llm-model-select');
+  if (!select || !select.value) return;
+  try {
+    await put('/admin/llm/model', { model: select.value });
+    toast('Модель сохранена');
+  } catch(e) {
+    toast('Ошибка: ' + (e && e.message ? e.message : e), false);
+  }
+  loadLlmModel();
+}
+
+async function resetLlmModel() {
+  try {
+    await put('/admin/llm/model', { model: '' });
+    toast('Модель сброшена к .env');
+  } catch(e) {
+    toast('Ошибка: ' + (e && e.message ? e.message : e), false);
+  }
+  loadLlmModel();
 }
 
 // ── Global settings ──────────────────────────────────────────────────────────

@@ -69,9 +69,12 @@ def create_api_app(config: Config, database: Database, processing_status_service
     from app.services.embedding_service import EmbeddingService
     from app.services.llm import LLMService
     from app.services.llm.factory import build_fallback_llm_provider, build_llm_provider
+    from app.services.llm_model_settings import LlmModelSettings
     from app.services.rag_service import RAGService
 
-    llm_provider = build_llm_provider(config)
+    # The same DB-backed choice the bot process reads: changing it here applies to both.
+    llm_model_settings = LlmModelSettings(settings_service, config.llm_model)
+    llm_provider = build_llm_provider(config, model_resolver=llm_model_settings.current)
     fallback_llm_provider = build_fallback_llm_provider(config)
     llm_service = LLMService(llm_provider, database.feedback, fallback_llm_provider)
     embedding_service = EmbeddingService(
@@ -255,6 +258,8 @@ def create_api_app(config: Config, database: Database, processing_status_service
             shadow_review_service=shadow_review_service,
             model_decision_service=model_decision_service,
             fine_tuning_gate_service=fine_tuning_gate_service,
+            llm_model_settings=llm_model_settings,
+            llm_model_provider=llm_provider,
             mini_app_dev=config.mini_app_dev,
             dev_user_id=dev_user_id,
         ),

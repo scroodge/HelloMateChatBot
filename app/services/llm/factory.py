@@ -7,6 +7,7 @@ behaviour, contact stop sequences) and ``assistant`` (the ``ASSISTANT_LLM_*`` gr
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from typing import Literal
 
 from app.config import Config
@@ -27,6 +28,7 @@ def _build_provider(
     *,
     max_tokens: int,
     stop_sequences: tuple[str, ...] | None,
+    model_resolver: Callable[[], str] | None = None,
 ) -> Provider:
     """Create one provider with the application's resilience settings."""
 
@@ -59,12 +61,23 @@ def _build_provider(
         max_tokens=max_tokens,
         temperature=config.llm_temperature,
         stop_sequences=stop_sequences,
+        model_resolver=model_resolver,
+        think=config.llm_think,
         **resilience,
     )
 
 
-def build_llm_provider(config: Config, pillar: Pillar = "contacts") -> Provider:
-    """Create the configured primary LLM provider for a pillar."""
+def build_llm_provider(
+    config: Config,
+    pillar: Pillar = "contacts",
+    *,
+    model_resolver: Callable[[], str] | None = None,
+) -> Provider:
+    """Create the configured primary LLM provider for a pillar.
+
+    ``model_resolver`` is the Mini App model override (``LlmModelSettings.current``). It applies
+    to Ollama providers: the owner can switch model tags without a restart.
+    """
 
     if pillar == "assistant":
         return _build_provider(
@@ -75,6 +88,7 @@ def build_llm_provider(config: Config, pillar: Pillar = "contacts") -> Provider:
             config.assistant_llm_api_key,
             max_tokens=config.assistant_llm_max_tokens,
             stop_sequences=(),  # the contact stop sequences would truncate assistant answers
+            model_resolver=model_resolver,
         )
     return _build_provider(
         config,
@@ -84,6 +98,7 @@ def build_llm_provider(config: Config, pillar: Pillar = "contacts") -> Provider:
         config.llm_api_key,
         max_tokens=config.llm_max_tokens,
         stop_sequences=None,
+        model_resolver=model_resolver,
     )
 
 

@@ -31,6 +31,11 @@ privacy defaults in `AGENTS.md`.
   assistant. The contact-specific stop sequences in the providers become a constructor
   parameter (unchanged default for contacts, none for the assistant).
 - API keys live only in environment variables, never in the database or Mini App.
+- A model **tag** is not a secret: the owner may switch the Ollama chat model from the Mini
+  App (global bot setting `llm_model`, read through `LlmModelSettings` with a short TTL cache).
+  `LLM_MODEL` stays the default; the override applies to contacts and — only while the
+  assistant inherits the global group — to the assistant. Base URLs, keys and the embedding
+  model remain environment-only (an embedding change invalidates its index).
 - Embeddings stay on the global embedding model unless a separate assistant embedding
   model is configured; changing an embedding model invalidates its index (re-embed).
 - LLM trace `purpose` values for assistant work: `assistant`, `assistant_memory_filter`,
