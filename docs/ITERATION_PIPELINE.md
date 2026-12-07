@@ -84,7 +84,16 @@ memory_save(
 )
 ```
 
-## Current rollout: processing status
+## 2026-12-07 deployment
+
+Deployed `d793de5` with the Mini App controls for selecting the Ollama chat
+model and support for reasoning options. All 40 focused tests for the model
+settings, admin API, and LLM providers passed. After the rebuild, the container
+reported zero restarts and the logs confirmed that the bot and API started.
+The Mini App returned HTTP 200. The suggestions and model settings endpoints
+returned HTTP 401 without Telegram init data.
+
+## Previous rollout: processing status
 
 The Mini App now exposes transient contact-reply states `queued`, `generating`,
 and `failed`. The status is shared between the Telegram handler and API
