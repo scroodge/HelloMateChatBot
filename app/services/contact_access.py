@@ -86,6 +86,13 @@ class ContactAccess:
             return False
         return self.repository.set_approval(user_id, owner_id if approve else None)
 
+    def delete_contact(self, owner_id: int, user_id: int) -> bool:
+        """Permanently remove the contact and their data; owner-only and irreversible."""
+
+        if owner_id not in self.owners or not self.eligible(user_id):
+            return False
+        return self.repository.delete_contact(user_id)
+
     def clear_history(self, owner_id: int, user_id: int) -> bool:
         if owner_id not in self.owners or not self.eligible(user_id):
             return False

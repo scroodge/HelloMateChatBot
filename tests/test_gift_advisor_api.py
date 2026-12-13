@@ -175,3 +175,55 @@ def test_clearing_history_also_clears_gift_analysis(tmp_path: Path) -> None:
 
     assert response.status_code == 200
     assert state["status"] == "none"
+
+
+def test_delete_contact_removes_the_contact_and_their_data(tmp_path: Path) -> None:
+    with Database(f"sqlite:///{tmp_path / 'contact-delete.db'}") as db:
+        client, _, gift = _client(db)
+        memory = MemoryService(db.memory, 20)
+        memory.record_user_message(CONTACT_ID, "Хочу рюкзак")
+        gift.start(CONTACT_ID)
+        db.gift_analyses.complete(
+            CONTACT_ID,
+            {
+                "summary": "Рюкзак",
+                "wishes": [],
+                "interests": [],
+                "constraints": [],
+                "ideas": [],
+                "missing": [],
+            },
+            message_count=1,
+            source_message_max_id=1,
+        )
+
+        response = client.delete(f"/api/admin/users/{CONTACT_ID}/contact")
+
+        assert response.status_code == 200
+        assert response.json() == {"deleted": True}
+        assert memory.count_messages(CONTACT_ID) == 0
+        assert db.gift_analyses.get(CONTACT_ID) is None
+        assert db.contacts.approval(CONTACT_ID) is None
+        assert client.get("/api/admin/users").json() == []
+        assert client.get(f"/api/admin/users/{CONTACT_ID}").status_code == 404
+        assert client.get("/api/admin/discovered-chats").json() == []
+
+
+def test_delete_contact_is_owner_only(tmp_path: Path) -> None:
+    with Database(f"sqlite:///{tmp_path / 'contact-delete-denied.db'}") as db:
+        client, _, _ = _client(db)
+        response = client.delete("/api/admin/users/100000003/contact")
+    assert response.status_code == 404
+
+
+def test_revoke_keeps_the_history_that_delete_removes(tmp_path: Path) -> None:
+    with Database(f"sqlite:///{tmp_path / 'contact-revoke-keeps.db'}") as db:
+        client, _, _ = _client(db)
+        memory = MemoryService(db.memory, 20)
+        memory.record_user_message(CONTACT_ID, "Люблю керамику")
+
+        client.delete(f"/api/admin/users/{CONTACT_ID}/approval")
+
+        assert memory.count_messages(CONTACT_ID) == 1
+        discovered = client.get("/api/admin/discovered-chats").json()
+        assert [row["user_id"] for row in discovered] == [CONTACT_ID]

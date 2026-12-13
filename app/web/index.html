@@ -550,8 +550,16 @@
 
     <div class="card" id="contact-access" hidden>
       <div class="contact-meta" id="contact-source"></div>
-      <button class="btn btn-sm btn-secondary" style="margin-top:10px"
-        onclick="changeApproval(currentUserId, false, this)">Удалить из контактов</button>
+      <div class="row" style="margin-top:10px;gap:8px;flex-wrap:wrap">
+        <button class="btn btn-sm btn-secondary" style="width:auto"
+          onclick="changeApproval(currentUserId, false, this)">Убрать из контактов</button>
+        <button class="btn btn-sm btn-secondary" style="width:auto;color:#d9534f"
+          onclick="deleteContact(currentUserId, this)">Удалить контакт и данные</button>
+      </div>
+      <div class="contact-meta" style="margin-top:6px">
+        «Убрать» останавливает обработку и оставляет историю в обнаруженных чатах.
+        «Удалить» стирает переписку, факты, стиль, эталоны, подсказки и анализ подарков безвозвратно.
+      </div>
     </div>
     <div class="subnav" id="detail-subnav">
       <button class="subnav-btn active" data-dtab="persona" onclick="showDetailTab('persona')">Персона</button>
@@ -1169,6 +1177,27 @@ function confirmContact(text) {
     return new Promise(resolve => tg.showConfirm(text, resolve));
   }
   return Promise.resolve(window.confirm(text));
+}
+
+async function deleteContact(id, button) {
+  const name = document.getElementById('detail-name').textContent;
+  const question = `Удалить «${name}» (ID ${id}) навсегда? Переписка, факты, стиль, эталоны, `
+    + `подсказки и анализ подарков будут стёрты. Это нельзя отменить.`;
+  if (!await confirmContact(question)) return;
+  button.disabled = true;
+  try {
+    await del('/admin/users/' + id + '/contact');
+    contactsCache = [];
+    currentUserId = null;
+    resetHistoryState(null);
+    resetGiftState(null);
+    document.getElementById('contacts-search').value = '';
+    showPage('contacts');
+    toast('Контакт удалён');
+  } catch(e) {
+    toast(e.message, false);
+    button.disabled = false;
+  }
 }
 
 async function changeApproval(id, approve, button) {

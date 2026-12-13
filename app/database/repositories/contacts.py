@@ -17,6 +17,32 @@ if TYPE_CHECKING:
     from app.database.db import Database
 
 
+# Everything that belongs to one contact's conversation and derived learning.
+# ``business_chats`` is keyed by ``contact_user_id`` and is handled separately.
+CONTACT_DATA_TABLES = (
+    s.conversation_message_embeddings,
+    s.recall_index_meta,
+    s.conversation_summaries,
+    s.contact_facts_meta,
+    s.contact_facts,
+    s.contact_fact_history,
+    s.contact_examples,
+    s.contact_style_profiles,
+    s.mood_entries,
+    s.reply_decisions,
+    s.suggestions,
+    s.shadow_reviews,
+    s.owner_reply_pairs,
+    s.learning_proposals,
+    s.user_greetings,
+    s.user_greeting_rules,
+    s.user_settings,
+    s.user_profiles,
+    s.gift_analyses,
+    s.conversation_messages,
+)
+
+
 class ContactRepository:
     def __init__(self, db: Database) -> None:
         self.db = db
@@ -134,4 +160,24 @@ class ContactRepository:
                 s.conversation_messages,
             ):
                 conn.execute(delete(table).where(table.c.user_id == user_id))
+            return True
+
+    def delete_contact(self, user_id: int) -> bool:
+        """Remove the contact and everything derived from their conversation.
+
+        Operational traces without message text (``generation_runs``, ``events``) stay:
+        they feed token accounting and carry no conversation content.
+        """
+
+        with self.lock, self.db.engine.begin() as conn:
+            target = contacts.c.user_id == user_id
+            if conn.scalar(select(contacts.c.user_id).where(target)) is None:
+                return False
+            self._retire_pending(conn, user_id)
+            for table in CONTACT_DATA_TABLES:
+                conn.execute(delete(table).where(table.c.user_id == user_id))
+            conn.execute(
+                delete(s.business_chats).where(s.business_chats.c.contact_user_id == user_id)
+            )
+            conn.execute(delete(contacts).where(target))
             return True

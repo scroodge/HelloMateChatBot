@@ -296,6 +296,18 @@ def create_admin_router(
             stop_pending(user_id)
         return {"approved": False}
 
+    @router.delete("/users/{user_id}/contact")
+    async def delete_contact(user_id: int, caller_id: int = AdminUser) -> dict[str, bool]:
+        """Remove the contact and every piece of data derived from their conversation."""
+
+        with contacts.repository.lock:
+            if not contacts.delete_contact(caller_id, user_id):
+                raise HTTPException(status_code=404, detail="Contact not found")
+            stop_pending(user_id)
+            if gift_advisor_service is not None:
+                gift_advisor_service.clear(user_id)
+        return {"deleted": True}
+
     @router.delete("/users/{user_id}/messages")
     async def clear_history(user_id: int, caller_id: int = AdminUser) -> dict[str, bool]:
         with contacts.repository.lock:
