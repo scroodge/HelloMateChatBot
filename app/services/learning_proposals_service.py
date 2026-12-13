@@ -5,6 +5,7 @@ from __future__ import annotations
 from datetime import datetime
 
 from app.models.learning_proposal import LearningProposal
+from app.services.contact_access import work_is_current
 
 _EXAMPLE_KINDS = {"positive_example": "positive", "negative_example": "negative"}
 _RULE_KINDS = {"style_rule", "boundary"}
@@ -127,6 +128,8 @@ class LearningProposalsService:
                 proposal.payload["value"],
                 owner_confirmed=True,
             )
+            if not work_is_current():
+                return False
             reference = f"fact:{proposal.payload['key']}"
         elif proposal.kind in _COMMITMENT_KINDS:
             if self.task_service is None:

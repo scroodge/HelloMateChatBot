@@ -17,6 +17,7 @@ from app.services.assistant_reembed_service import (
     JOB_TYPE,
     AssistantReembedService,
 )
+from app.services.contact_access import ContactAccess
 
 CONTACT_A = 555000001
 ASSISTANT_KEY = -(10_000_000_000_000 + 7)
@@ -39,7 +40,11 @@ def make_embedder(model: str = "new-model", dim: int = 4):
 def env(tmp_path):
     with Database(f"sqlite:///{tmp_path / 'reembed.db'}") as db:
         embedder = make_embedder()
+        contacts = ContactAccess(db.contacts, {OWNER})
+        contacts.discover(CONTACT_A, "Test", "direct")
+        assert contacts.decide(OWNER, CONTACT_A, approve=True)
         service = AssistantReembedService(
+            contacts=contacts,
             memory_repository=db.memory,
             assistant_memories_repository=db.assistant_memories,
             embedding_service=embedder,
@@ -112,6 +117,30 @@ def test_start_twice_for_the_same_model_does_not_duplicate(env) -> None:
 
 
 # -- conversation batches ------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_reembed_filters_history_before_loading_and_honors_revocation(env) -> None:
+    service, embedder, db = env
+    seed_message(db, user_id=100000002, content="Unapproved")
+    seed_message(db, user_id=CONTACT_A, content="First")
+    seed_message(db, user_id=CONTACT_A, content="Second")
+    rows = db.memory.list_stale_embeddings(
+        scope="contact", target_model="new-model", after_id=0, limit=2
+    )
+    assert [row[2] for row in rows] == ["First", "Second"]
+
+    async def revoke_and_readd(text):
+        assert service.contacts.decide(OWNER, CONTACT_A, approve=False)
+        assert service.contacts.decide(OWNER, CONTACT_A, approve=True)
+        return vec(4)
+
+    embedder.embed.side_effect = revoke_and_readd
+    await service.process_batch(
+        {"kind": "conversation", "scope": "contact", "target_model": "new-model", "after_id": 0}
+    )
+    embedder.embed.assert_awaited_once_with("First")
+    assert set(embedding_models(db).values()) == {None}
 
 
 @pytest.mark.asyncio

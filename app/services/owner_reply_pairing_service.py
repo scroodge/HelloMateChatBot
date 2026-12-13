@@ -8,7 +8,7 @@ from app.database.repositories.owner_reply_pairs import OwnerReplyPairsRepositor
 from app.models.memory import ConversationMessage
 from app.models.owner_reply_pair import OwnerReplyPair
 from app.services.memory_service import MemoryService
-from app.services.suggestions_service import SuggestionsService
+from app.services.suggestions_service import SuggestionsService, decision_outcome
 
 PAIRING_WINDOW = timedelta(hours=2)
 
@@ -26,16 +26,16 @@ class OwnerReplyPairingService:
 
     def observe_owner_reply(self, message: ConversationMessage) -> OwnerReplyPair | None:
         """Propose a pair only when the conversation could not have changed underneath it."""
-        if message.id is None or not message.content.strip():
+        if (
+            message.id is None
+            or message.role != "assistant"
+            or message.authored_by != "owner"
+            or not message.content.strip()
+        ):
             return None
-        candidates = [
-            suggestion
-            for suggestion in self.suggestions_service.list_pending()
-            if suggestion.user_id == message.user_id
-        ]
-        if len(candidates) != 1:
+        suggestion = self.suggestions_service.single_pending(message.user_id)
+        if suggestion is None:
             return None
-        suggestion = candidates[0]
         if message.created_at - suggestion.created_at > PAIRING_WINDOW:
             return None
         if message.created_at < suggestion.created_at:
@@ -64,24 +64,22 @@ class OwnerReplyPairingService:
         pair = self.repository.get(pair_id)
         if pair is None or pair.status != "pending":
             return False
-        self.suggestions_service.mark_owner_reply(pair.suggestion_id, pair.owner_reply_text)
-        self.repository.resolve(pair_id, "confirmed")
-        return True
+        suggestion = self.suggestions_service.get(pair.suggestion_id)
+        if suggestion is None or suggestion.user_id != pair.user_id:
+            return False
+        return self.repository.resolve(
+            pair, "confirmed", outcome=decision_outcome(suggestion, pair.owner_reply_text)
+        )
 
     def reject(self, pair_id: int, reason: str | None = None) -> bool:
         pair = self.repository.get(pair_id)
         if pair is None or pair.status != "pending":
             return False
-        self.suggestions_service.dismiss(pair.suggestion_id, reason or "pair_rejected")
-        self.repository.resolve(pair_id, "rejected", reason)
-        return True
+        return self.repository.resolve(pair, "rejected", reason or "pair_rejected")
 
     def retract(self, pair_id: int, reason: str | None = None) -> bool:
         """Remove an already-confirmed pairing from feedback and future learning."""
         pair = self.repository.get(pair_id)
         if pair is None or pair.status != "confirmed":
             return False
-        if not self.suggestions_service.retract_owner_reply(pair.suggestion_id):
-            return False
-        self.repository.retract(pair_id, reason or "owner_retracted_pair")
-        return True
+        return self.repository.resolve(pair, "retracted", reason or "owner_retracted_pair")

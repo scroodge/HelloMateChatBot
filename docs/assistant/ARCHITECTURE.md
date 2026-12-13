@@ -14,8 +14,8 @@ Verified facts about the current code are marked **(current)**.
   The assistant has no facts, no long-term memory, no tasks, no tools. **(current)**
 - `AssistantService` receives an injected `llm_service` (seam for ADR 0003). **(current)**
 - Durable jobs: `BackgroundWorker` (leases, retries, dead-letter) is registered in
-  `app/api/main.py`, i.e. in the API thread/event loop. Greetings run in the bot's
-  `JobQueue` (`register_greeting_jobs`, `app/main.py`). **(current)**
+  `app/api/main.py`, i.e. in the API thread/event loop. As of HM-REV-01 (2026-12-12),
+  the bot no longer schedules contact greetings. **(current)**
 - Storage is synchronous SQLAlchemy Core. **Production runs SQLite** (verified by a read-only
   check on 2026-09-26: no `DATABASE_URL` set in the container, a single `hellomate.db` file with
   WAL side files, Alembic revision equal to the repo head `99aabbccdde0`, deployed commit equal
@@ -85,7 +85,7 @@ Verified facts about the current code are marked **(current)**.
 ```
 Bot process (python-telegram-bot, event loop A)
   handlers/  assistant.py, tasks.py (new), callbacks.py
-  JobQueue   scheduled_greetings (hourly), assistant_heartbeat (60 s, new)
+  JobQueue   assistant_heartbeat, assistant_retention, budget_check
   services   AssistantService, TaskService, HeartbeatService, ActionExecutor ...
 
 API thread (FastAPI/uvicorn, event loop B)

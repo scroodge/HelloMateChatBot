@@ -17,6 +17,7 @@ REPLY_PROMPT_VERSION = "reply-v1"
 CONTEXT_POLICY_VERSION = "context-compiler-v2"
 ASSISTANT_PROMPT_VERSION = "assistant-v1"
 ASSISTANT_CONTEXT_POLICY_VERSION = "assistant-context-v1"
+GIFT_PROMPT_VERSION = "gift-v1"
 
 PROMPT_REGISTRY = {
     BASELINE_PROMPT_VERSION: PromptVersion(
@@ -29,6 +30,10 @@ PROMPT_REGISTRY = {
     ASSISTANT_PROMPT_VERSION: PromptVersion(
         ASSISTANT_PROMPT_VERSION,
         "Personal assistant: persona message, then capability rules, local time, facts and tasks.",
+    ),
+    GIFT_PROMPT_VERSION: PromptVersion(
+        GIFT_PROMPT_VERSION,
+        "Gift ideas grounded in a contact transcript; every idea cites stored message ids.",
     ),
 }
 

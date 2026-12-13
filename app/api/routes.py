@@ -5,6 +5,7 @@ from __future__ import annotations
 from fastapi import APIRouter, Header, HTTPException
 
 from app.api.auth import validate_init_data
+from app.services.contact_access import ContactAccess
 from app.services.memory_service import MemoryService
 from app.services.mood_service import MoodService
 from app.services.profile_service import ProfileService
@@ -18,6 +19,7 @@ def create_router(
     memory_service: MemoryService,
     settings_service: SettingsService,
     *,
+    contacts: ContactAccess,
     mini_app_dev: bool = False,
     dev_user_id: int | None = None,
 ) -> APIRouter:
@@ -28,7 +30,10 @@ def create_router(
     def _user_id_from_header(x_telegram_init_data: str | None) -> int:
         parsed = validate_init_data(x_telegram_init_data or "", bot_token)
         if parsed is not None and "user_id" in parsed:
-            return int(parsed["user_id"])
+            user_id = int(parsed["user_id"])
+            if user_id not in contacts.owners and contacts.grant(user_id) is None:
+                raise HTTPException(status_code=403, detail="Contact approval required")
+            return user_id
         if mini_app_dev and dev_user_id is not None:
             return dev_user_id
         raise HTTPException(status_code=401, detail="Invalid Telegram init data")

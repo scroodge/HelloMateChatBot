@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING, Protocol
 from sqlalchemy import and_, delete, func, insert, or_, select, update
 
 from app.database.schema import (
+    contact_access,
     contact_style_profiles,
     conversation_message_embeddings,
     conversation_messages,
@@ -294,6 +295,14 @@ class MemoryRepositoryImpl:
             .order_by(conversation_message_embeddings.c.message_id.asc())
             .limit(limit)
         )
+        if scope == _CONTACT_SCOPE:
+            query = query.where(
+                conversation_message_embeddings.c.user_id.in_(
+                    select(contact_access.c.user_id).where(
+                        contact_access.c.approval_id.is_not(None)
+                    )
+                )
+            )
         with self._db.engine.connect() as connection:
             rows = connection.execute(query).all()
         return [(int(row.message_id), int(row.user_id), row.content) for row in rows]

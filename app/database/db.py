@@ -23,12 +23,14 @@ from app.database.repositories.assistant_task_runs import AssistantTaskRunsRepos
 from app.database.repositories.assistant_tasks import AssistantTasksRepositoryImpl
 from app.database.repositories.background_jobs import BackgroundJobsRepositoryImpl
 from app.database.repositories.business import BusinessRepositoryImpl
+from app.database.repositories.contacts import ContactRepository
 from app.database.repositories.documents import DocumentRepositoryImpl
 from app.database.repositories.events import EventRepositoryImpl
 from app.database.repositories.examples import ContactExamplesRepositoryImpl
 from app.database.repositories.fact_categories import FactCategoriesRepositoryImpl
 from app.database.repositories.facts import ContactFactsRepositoryImpl
 from app.database.repositories.feedback import FeedbackRepositoryImpl
+from app.database.repositories.gift_analyses import GiftAnalysesRepositoryImpl
 from app.database.repositories.greeting import GreetingRepositoryImpl
 from app.database.repositories.greeting_rules import GreetingRulesRepositoryImpl
 from app.database.repositories.learning_proposals import LearningProposalsRepositoryImpl
@@ -70,6 +72,7 @@ class Database:
     def __init__(self, database_url: str) -> None:
         self.database_url = database_url
         self._engine: Engine | None = None
+        self.contacts = ContactRepository(self)
         self.business = BusinessRepositoryImpl(self)
         self.background_jobs = BackgroundJobsRepositoryImpl(self)
         self.events = EventRepositoryImpl(self)
@@ -80,6 +83,7 @@ class Database:
         self.learning_proposals = LearningProposalsRepositoryImpl(self)
         self.facts = ContactFactsRepositoryImpl(self)
         self.fact_categories = FactCategoriesRepositoryImpl(self)
+        self.gift_analyses = GiftAnalysesRepositoryImpl(self)
         self.assistant_profiles = AssistantProfilesRepositoryImpl(self)
         self.assistant_tasks = AssistantTasksRepositoryImpl(self)
         self.assistant_task_runs = AssistantTaskRunsRepositoryImpl(self)
@@ -145,6 +149,8 @@ class Database:
         if current is None:
             # Fresh DB: create all tables at once, then stamp at head (skip replay)
             metadata.create_all(self._engine)
+            # Unversioned databases skip the Alembic contact discovery backfill.
+            self.contacts.import_existing()
             alembic_command.stamp(alembic_cfg, "head")
         else:
             # Existing DB: apply any pending migrations

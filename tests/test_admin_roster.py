@@ -1,4 +1,4 @@
-"""Admin roster endpoint: contacts appear from profiles, not just settings."""
+"""Owner administration, contact discovery and approval."""
 
 from __future__ import annotations
 
@@ -13,6 +13,7 @@ from app.database.db import Database
 from app.models.memory import ConversationMessage
 from app.services.background_worker import BackgroundWorker
 from app.services.candidate_evaluation_service import CandidateEvaluationService
+from app.services.contact_access import ContactAccess
 from app.services.examples_service import ContactExamplesService
 from app.services.fine_tuning_gate_service import FineTuningGateService
 from app.services.greeting_rules_service import GreetingRulesService
@@ -73,6 +74,7 @@ def _make_client(db: Database) -> tuple[TestClient, ProfileService, SettingsServ
     app = FastAPI()
     app.include_router(
         create_admin_router(
+            contacts=ContactAccess(db.contacts, {ADMIN_ID}),
             bot_token="123:ABC",
             admin_user_ids={ADMIN_ID},
             profile_service=profile_service,
@@ -124,10 +126,14 @@ def test_model_decision_report_is_an_owner_triggered_snapshot(tmp_path) -> None:
             json.dumps(
                 [
                     {
-                        "id": "candidate-1", "name": "Candidate", "provider": "openai",
-                        "model": "gpt-5-mini", "status": "passed",
+                        "id": "candidate-1",
+                        "name": "Candidate",
+                        "provider": "openai",
+                        "model": "gpt-5-mini",
+                        "status": "passed",
                         "summary": {
-                            "pass_rate": 1.0, "hard_failure_count": 0,
+                            "pass_rate": 1.0,
+                            "hard_failure_count": 0,
                             "p95_latency_ms": 900,
                         },
                     }
@@ -213,31 +219,21 @@ def test_background_jobs_health_exposes_queue_state(tmp_path) -> None:
     assert response.json()["queue"]["pending"] == 1
 
 
-def test_roster_includes_profile_only_contacts(tmp_path) -> None:
-    """A contact who only messaged (profile row, no settings row) must appear."""
+def test_profiles_and_settings_require_owner_approval(tmp_path) -> None:
     with Database(f"sqlite:///{tmp_path / 'roster.db'}") as db:
-        client, profile_service, settings_service = _make_client(db)
-
-        # Contact that only ever messaged — profile created, no settings written
-        profile_service.get_or_create_profile(7431073781, display_name="Новый контакт")
-        # Contact that was edited — has a settings row
-        settings_service.set_business_reply_mode(5336144564, "suggest")
-        profile_service.get_or_create_profile(5336144564, display_name="милая")
-        # The owner must be excluded
-        profile_service.get_or_create_profile(ADMIN_ID, display_name="Way")
-
-        resp = client.get("/api/admin/users")
-        assert resp.status_code == 200
-        roster = resp.json()
-
-    ids = {row["user_id"] for row in roster}
-    assert 7431073781 in ids  # profile-only contact is visible (the reported bug)
-    assert 5336144564 in ids  # settings-backed contact still visible
-    assert ADMIN_ID not in ids  # owner excluded
-
-    profile_only = next(r for r in roster if r["user_id"] == 7431073781)
-    assert profile_only["display_name"] == "Новый контакт"
-    assert profile_only["language"] == "ru"  # defaults used when no settings row
+        client, profiles, settings = _make_client(db)
+        profiles.get_or_create_profile(100000002, display_name="Новый контакт")
+        settings.set_business_reply_mode(100000003, "suggest")
+        profiles.get_or_create_profile(ADMIN_ID, display_name="Owner")
+        assert client.get("/api/admin/users").json() == []
+        discovered = client.get("/api/admin/discovered-chats").json()
+        assert {r["user_id"] for r in discovered} == {100000002, 100000003}
+        assert all(r["source"] is None for r in discovered)
+        assert client.put("/api/admin/users/100000002/approval").status_code == 200
+        roster = client.get("/api/admin/users").json()
+        assert [r["user_id"] for r in roster] == [100000002]
+        assert roster[0]["display_name"] == "Новый контакт"
+        assert roster[0]["language"] == "ru"
 
 
 def test_activity_feed_exposes_metadata_without_prompt_or_reply(tmp_path) -> None:
@@ -279,6 +275,8 @@ def test_activity_feed_exposes_metadata_without_prompt_or_reply(tmp_path) -> Non
 def test_owner_reply_pair_api_requires_explicit_confirmation(tmp_path) -> None:
     with Database(f"sqlite:///{tmp_path / 'pair-api.db'}") as db:
         client, profile_service, _ = _make_client(db)
+        db.contacts.discover(7431073781, None, "direct")
+        db.contacts.set_approval(7431073781, ADMIN_ID)
         profile_service.get_or_create_profile(7431073781, display_name="Новый контакт")
         memory = MemoryService(db.memory)
         suggestions = SuggestionsService(db.suggestions, db.feedback)
@@ -297,7 +295,7 @@ def test_owner_reply_pair_api_requires_explicit_confirmation(tmp_path) -> None:
         pending = client.get("/api/admin/owner-reply-pairs")
         assert pending.status_code == 200
         assert pending.json()[0]["owner_reply_text"] == "Всё хорошо, спасибо"
-        assert suggestions.get(suggestion.id).status == "pending"
+        assert suggestions.get(suggestion.id).status == "awaiting_review"
 
         confirmed = client.post(f"/api/admin/owner-reply-pairs/{pair.id}/confirm")
         assert suggestions.get(suggestion.id).status == "owner_replied"
@@ -316,6 +314,8 @@ def test_owner_reply_pair_api_requires_explicit_confirmation(tmp_path) -> None:
 def test_learning_proposal_api_requires_explicit_approval(tmp_path) -> None:
     with Database(f"sqlite:///{tmp_path / 'proposal-api.db'}") as db:
         client, profile_service, _ = _make_client(db)
+        db.contacts.discover(7431073781, None, "direct")
+        db.contacts.set_approval(7431073781, ADMIN_ID)
         profile_service.get_or_create_profile(7431073781, display_name="Новый контакт")
         created = client.post(
             "/api/admin/learning-proposals",
@@ -341,6 +341,8 @@ def test_contact_detail_exposes_only_its_contact_style(tmp_path) -> None:
 
     with Database(f"sqlite:///{tmp_path / 'style-layers-api.db'}") as db:
         client, _, settings_service = _make_client(db)
+        db.contacts.discover(7431073781, None, "direct")
+        db.contacts.set_approval(7431073781, ADMIN_ID)
         settings_service.save_user_settings(
             replace(
                 settings_service.get_user_settings(7431073781),

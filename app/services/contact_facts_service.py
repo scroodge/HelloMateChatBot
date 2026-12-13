@@ -20,6 +20,7 @@ from collections.abc import Callable
 from app.database.repositories.facts import ContactFactsRepository
 from app.models.facts import ContactFact
 from app.services.assistant_scope import ensure_contact_key, is_assistant_key
+from app.services.contact_access import contact_write, work_is_current
 from app.services.embedding_service import EmbeddingService, batch_cosine_similarity
 from app.services.llm import LLMService, complete_text
 from app.services.memory_service import MemoryService
@@ -453,38 +454,44 @@ class ContactFactsService:
             else:
                 incoming = [value]
             merged = await self._merge_multi_values(user_id, key, existing, incoming)
-            if merged == existing:
-                return "duplicate" if existing else "empty"
-            if merged:
-                self.repository.set_fact(
-                    user_id,
-                    key,
-                    _encode_values(merged),
-                    source_message_id=source_message_id,
-                    confidence=confidence,
-                    owner_confirmed=owner_confirmed,
-                )
-                return "appended"
-            self.repository.delete_fact(user_id, key)
-            return "empty"
+            with contact_write() as allowed:
+                if not allowed:
+                    return "empty"
+                if merged == existing:
+                    return "duplicate" if existing else "empty"
+                if merged:
+                    self.repository.set_fact(
+                        user_id,
+                        key,
+                        _encode_values(merged),
+                        source_message_id=source_message_id,
+                        confidence=confidence,
+                        owner_confirmed=owner_confirmed,
+                    )
+                    return "appended"
+                self.repository.delete_fact(user_id, key)
+                return "empty"
 
-        current = self._current_fact(user_id, key)
-        if (
-            current is not None
-            and current.owner_confirmed
-            and not owner_confirmed
-            and current.value != value
-        ):
-            return "protected"
-        self.repository.set_fact(
-            user_id,
-            key,
-            value,
-            source_message_id=source_message_id,
-            confidence=confidence,
-            owner_confirmed=owner_confirmed,
-        )
-        return "stored"
+        with contact_write() as allowed:
+            if not allowed:
+                return "empty"
+            current = self._current_fact(user_id, key)
+            if (
+                current is not None
+                and current.owner_confirmed
+                and not owner_confirmed
+                and current.value != value
+            ):
+                return "protected"
+            self.repository.set_fact(
+                user_id,
+                key,
+                value,
+                source_message_id=source_message_id,
+                confidence=confidence,
+                owner_confirmed=owner_confirmed,
+            )
+            return "stored"
 
     async def _merge_multi_values(
         self, user_id: int, key: str, existing: list[str], incoming: list[str]
@@ -507,6 +514,8 @@ class ContactFactsService:
         pool_vectors: list[bytes] = []
         try:
             for pool_value in existing:
+                if not work_is_current():
+                    return existing
                 pool_vectors.append(await self.embedding_service.embed(pool_value))
         except Exception:
             logger.warning(
@@ -519,6 +528,8 @@ class ContactFactsService:
 
         kept: list[str] = []
         for candidate in candidates:
+            if not work_is_current():
+                return existing
             try:
                 candidate_vector = await self.embedding_service.embed(candidate)
             except Exception:
@@ -584,7 +595,12 @@ class ContactFactsService:
 
     async def maybe_extract(self, user_id: int) -> None:
         """Extract facts if enough new messages have arrived since last extraction."""
-        if not self.enabled or is_assistant_key(user_id) or user_id in self._in_progress:
+        if (
+            not work_is_current()
+            or not self.enabled
+            or is_assistant_key(user_id)
+            or user_id in self._in_progress
+        ):
             return
 
         total = self.memory_service.count_messages(user_id)
@@ -630,6 +646,8 @@ class ContactFactsService:
         raw = (
             await complete_text(self.llm_service, prompt, purpose="facts", contact_user_id=user_id)
         ).strip()
+        if not work_is_current():
+            return
         new_facts = _parse_facts_json(raw, allowed_keys)
 
         source_message_id = self._latest_contact_message_id(recent)
@@ -649,13 +667,19 @@ class ContactFactsService:
                 protected += 1
                 if self.on_protected is not None:
                     try:
-                        self.on_protected(user_id, key, existing.get(key, ""), value)
+                        with contact_write() as allowed:
+                            if not allowed:
+                                return
+                            self.on_protected(user_id, key, existing.get(key, ""), value)
                     except Exception:
                         logger.exception(
                             "on_protected callback failed for contact %s, key %s", user_id, key
                         )
 
-        self.repository.set_meta(user_id, total)
+        with contact_write() as allowed:
+            if not allowed:
+                return
+            self.repository.set_meta(user_id, total)
         logger.info(
             "Facts extracted for contact %s: %d facts, %d updated, %d protected",
             user_id,
@@ -674,7 +698,10 @@ class ContactFactsService:
 
         self._in_progress.add(user_id)
         try:
-            self.clear_facts(user_id)
+            with contact_write() as allowed:
+                if not allowed:
+                    return {}
+                self.clear_facts(user_id)
             total = self.memory_service.count_messages(user_id)
             language = self.settings_service.get_language(user_id)
             extra_categories = (
@@ -690,6 +717,8 @@ class ContactFactsService:
 
             offset = 0
             while offset < total:
+                if not work_is_current():
+                    return {}
                 messages = self.memory_service.messages_slice(
                     user_id, offset=offset, limit=REBUILD_BATCH_SIZE
                 )
@@ -707,6 +736,8 @@ class ContactFactsService:
                         self.llm_service, prompt, purpose="facts", contact_user_id=user_id
                     )
                 ).strip()
+                if not work_is_current():
+                    return {}
                 source_message_id = self._latest_contact_message_id(messages)
                 for key, value in _parse_facts_json(raw, allowed_keys).items():
                     await self.set_fact(
@@ -719,7 +750,10 @@ class ContactFactsService:
                     )
                 offset += len(messages)
 
-            self.repository.set_meta(user_id, total)
+            with contact_write() as allowed:
+                if not allowed:
+                    return {}
+                self.repository.set_meta(user_id, total)
             facts = self.facts_as_dict(user_id)
             logger.info(
                 "Facts rebuilt for contact %s from %d msgs: %d facts",

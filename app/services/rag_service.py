@@ -7,6 +7,7 @@ from datetime import datetime
 
 from app.database.repositories.documents import DocumentRepository
 from app.models.documents import Document, DocumentChunk
+from app.services.contact_access import contact_write, work_is_current
 from app.services.embedding_service import EmbeddingService, batch_cosine_similarity
 
 
@@ -33,36 +34,48 @@ class RAGService:
             start += self.chunk_size
         return [chunk for chunk in chunks if chunk]
 
-    async def remember(self, user_id: int, content: str, title: str | None = None) -> Document:
+    async def remember(
+        self, user_id: int, content: str, title: str | None = None
+    ) -> Document | None:
         """Store a user note and index its chunks."""
 
-        document = self.repository.add_document(
-            Document(
-                user_id=user_id,
-                title=title,
-                content=content,
-                created_at=datetime.now().astimezone(),
+        with contact_write() as allowed:
+            if not allowed:
+                return None
+            document = self.repository.add_document(
+                Document(
+                    user_id=user_id,
+                    title=title,
+                    content=content,
+                    created_at=datetime.now().astimezone(),
+                )
             )
-        )
         if document.id is None:
             raise RuntimeError("Document ID missing after insert.")
 
         for index, chunk_text in enumerate(self._chunk_text(content)):
+            if not work_is_current():
+                return None
             embedding = await self.embedding_service.embed(chunk_text)
-            self.repository.add_chunk(
-                DocumentChunk(
-                    document_id=document.id,
-                    chunk_index=index,
-                    content=chunk_text,
-                    embedding=embedding,
+            with contact_write() as allowed:
+                if not allowed:
+                    return None
+                self.repository.add_chunk(
+                    DocumentChunk(
+                        document_id=document.id,
+                        chunk_index=index,
+                        content=chunk_text,
+                        embedding=embedding,
+                    )
                 )
-            )
         return document
 
     async def retrieve_context(self, user_id: int, query: str) -> str:
         """Return the most relevant chunks for a query."""
 
         query_embedding = await self.embedding_service.embed(query)
+        if not work_is_current():
+            return ""
         chunks = [c for c in self.repository.list_chunks(user_id) if c.embedding is not None]
         if not chunks:
             return ""

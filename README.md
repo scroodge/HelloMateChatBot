@@ -19,7 +19,7 @@ per-contact style learning, and model comparisons, see
 [How HelloMate works](docs/HOW_HELLOMATE_WORKS.md).
 
 The bot also works as a standalone 1-to-1 companion when someone chats with it
-directly. Features include daily greetings, mood tracking, conversation memory,
+directly. Features include mood tracking, conversation memory,
 AI replies (Ollama / OpenAI-compatible), voice transcription, a Mini App admin
 console, reply debouncing for rapid short messages, and a personal RAG knowledge base.
 
@@ -27,10 +27,11 @@ console, reply debouncing for rapid short messages, and a personal RAG knowledge
 
 - **Telegram Business (owner proxy)** — bot manages the owner's private chats with contacts
 - **Per-contact AI personas** — custom system prompts via `/setpersona` or the Mini App
-- **Reply debounce** — waits for a quiet period, then answers once when a contact sends several short messages in a row
+- **Manual contact list** — the owner approves discovered chats before message processing begins
+- **Reply debounce** — waits for a quiet period, then prepares one private draft for several short messages
 - **Shared chat memory** — per-contact history includes both the contact's and the owner's messages in managed chats
 - **Rolling conversation summary** — older history is compressed into a running summary so context survives beyond the recent window
-- **Semantic recall** — every contact message is embedded and indexed; the most relevant past messages are retrieved by meaning and injected into the prompt, so the bot can recall things said weeks ago even if they fell out of both the window and the summary
+- **Semantic recall** — when enabled, indexes approved conversations and retrieves relevant messages outside the recent history window
 - **Per-contact durable facts** — the bot extracts and remembers stable facts about each contact (name, city, job, birthday, interests…) and injects them into the prompt (using human labels, not raw keys)
 - **Custom fact categories** — owner-defined global categories (e.g. "Любимая еда") with auto-generated keys (Cyrillic transliterated); the LLM auto-extracts into them. Categories can be single- or multi-valued (lists like interests/family/favorites), shown as removable chips in the contact card
 - **Openness dial** — per-contact control of how much to disclose (`open` / `neutral` / `reserved`); applied last so it overrides persona and tone
@@ -41,8 +42,7 @@ console, reply debouncing for rapid short messages, and a personal RAG knowledge
 - **Generation traces and owner feedback** — provider-neutral generation metadata (model, usage, finish reason, latency) is stored without raw prompts; Suggest Inbox records an append-only decision lifecycle and exposes feedback/provider analytics
 - **Owner personal assistant** — use the direct bot chat as a personal assistant via `/assistant`: multiple named personas (e.g. an English teacher), each with its own isolated persistent memory, fully separate from contact data. Owner-only
 - **Chat history export** — from the Mini App History tab, the bot DMs you a contact's full conversation as a JSON file (role + author + content + timestamp), ready to load back into an LLM (delivered as a Telegram document, since in-webview downloads are blocked)
-- Daily greetings with timezone-aware calendar logic
-- Random conversation starters and scheduled proactive greetings
+- Greeting settings and schedules remain editable. They never trigger automatic messages to contacts.
 - Per-user settings, i18n (`ru`, `en`), and admin controls
 - User profiles, mood tracking, and conversation memory
 - AI replies via Ollama or OpenAI-compatible providers
@@ -161,11 +161,18 @@ with the bot separately — the bot is plugged into the owner's existing Telegra
    Grant **Reply to messages**.
 4. Set `ADMIN_USER_IDS` to the owner's Telegram user ID.
 5. Set `AI_REPLIES_ENABLED=true` and configure the LLM provider.
-6. Configure each contact via `/setpersona <user_id> <prompt>` or the Mini App at
-   `http://127.0.0.1:8080` (with `MINI_APP_DEV=true`) or `MINI_APP_URL`.
+6. In the Mini App, open **Контакты → Добавить контакт**, choose a discovered chat
+   and confirm. Configure it in the contact card or via `/setpersona <user_id> <prompt>`.
 
-A contact's `user_id` appears in logs or in the admin roster after their first message
-in the managed chat.
+**Upgrading an existing database** requires this confirmation for every existing
+contact. Old histories stay available for owner review under **Обнаруженные чаты**.
+The source is marked unknown when there is no record of the first event.
+Before approval, new events only contribute the display name, Telegram ID, source
+and discovery time. Message text and voice are skipped, with no later replay.
+
+Removing a contact stops processing and preserves its history. **Очистить историю**
+deletes conversation messages, summary and recall index separately. Saved facts,
+style, examples and past draft records remain.
 
 #### Message flow
 
@@ -177,14 +184,20 @@ in the managed chat.
 
 Example: a child sends `пап`, `разбуди`, `в 7` as three messages within a few seconds.
 With `REPLY_DEBOUNCE_SECONDS=5`, the bot waits 5 seconds after the last line, combines them,
-and sends **one** reply.
+and prepares **one** private draft in `suggest` mode.
+
+The inbox follows the latest message in each chat. An owner reply during the
+debounce window saves the buffered messages in order and skips drafting.
+Later messages, an owner reply, revoking approval or switching to `off` retire
+the current draft. An older model response cannot bring it back. A draft paired
+with an actual owner reply can still be reviewed separately for learning.
 
 #### Memory model
 
 - Memory is keyed by **contact** `user_id`, not the owner.
 - In a managed chat, both sides are stored: contact → `user` role, owner → `assistant` role
   (the owner's voice the bot mimics).
-- Scheduled greetings to Business contacts use the stored `business_connection_id`.
+- Unsent greetings do not enter conversation memory or advance the stored greeting date.
 
 #### Tuning
 
@@ -220,13 +233,13 @@ chmod +x update.sh
 | --- | --- | --- |
 | `BOT_TOKEN` | Required | Telegram bot token from BotFather |
 | `TIMEZONE` | `Europe/Minsk` | Timezone used for daily greeting dates |
-| `GREETING_TEXT` | `Привет друг! Как ты)` | Default greeting message |
+| `GREETING_TEXT` | `Привет друг! Как ты)` | Legacy greeting text (automatic delivery disabled) |
 | `DATABASE_PATH` | `/app/data/hellomate.db` | SQLite database path (used when `DATABASE_URL` is empty) |
 | `DATABASE_URL` | empty | SQLAlchemy URL; overrides `DATABASE_PATH`. e.g. `postgresql+psycopg://user:pass@host:5432/hellomate` |
 | `LOG_LEVEL` | `INFO` | Python logging level |
 | `ADMIN_USER_IDS` | empty | Comma-separated Telegram admin user IDs |
 | `DEFAULT_LANGUAGE` | `ru` | Fallback locale |
-| `GREETING_HOUR` | `9` | Default proactive greeting hour (0-23) |
+| `GREETING_HOUR` | `9` | Default hour for stored greeting schedules (0-23) |
 | `CONVERSATION_STARTERS` | `data/starters.json` | Path to starters JSON list |
 | `MEMORY_WINDOW_SIZE` | `20` | Conversation memory window |
 | `LLM_PROVIDER` | `ollama` | `ollama` or `openai` |
@@ -238,7 +251,7 @@ chmod +x update.sh
 | `LLM_THINK` | `false` | Ollama `think` flag for reasoning models; keep `false` so hidden reasoning does not consume the reply budget |
 | `CONTEXT_TOKEN_BUDGET` | `4000` | Maximum estimated input tokens for reply context |
 | `LLM_TEMPERATURE` | `0.7` | Sampling temperature (0.0–2.0); lower = more focused, less rambling |
-| `AI_REPLIES_ENABLED` | `false` | Enable AI replies after greeting |
+| `AI_REPLIES_ENABLED` | `false` | Enable AI reply drafts for contacts |
 | `MINI_APP_URL` | empty | HTTPS Mini App URL |
 | `MINI_APP_DEV` | `false` | Start API locally without HTTPS; open `http://127.0.0.1:8080` in a browser |
 | `API_HOST` | `0.0.0.0` | FastAPI bind host |
@@ -301,12 +314,12 @@ Global bot setting `default_persona` (via `/settings set default_persona ...`) a
 
 ### How replies are triggered
 
-**Telegram Business (managed chats):** contact text messages go through the debounce
-buffer, then greeting check + private draft. Owner messages are stored only.
-
-**Direct bot chat:** normal private text messages trigger the daily greeting check on
-the first message of the day. After the greeting (or when greetings are off), AI replies
-are sent when `AI_REPLIES_ENABLED=true`.
+**Approved Telegram Business and direct contact chats** use the same policy. After debouncing
+incoming text, `suggest` prepares a private draft when AI replies are enabled. Legacy
+`auto` defaults to draft-only behavior. In `off` mode the bot skips drafting.
+Neither a timer nor the first incoming message triggers a greeting. This applies to
+both the default schedule and individual rules. Owner messages in managed chats
+are recorded without generating a reply.
 
 ## Local Development
 
@@ -412,6 +425,10 @@ Restart the bot, then open your bot in Telegram and tap the Mini App button.
 
 ## Roadmap Status
 
+The [current plan for Telegram conversations](docs/CONTACT_PLAN.md) prioritizes
+contact privacy, reliable drafts and context for the owner. Track work in the
+[backlog](docs/assistant/BACKLOG.md). The phases below describe project history.
+
 - Phase 1: daily greetings, SQLite, Docker
 - Phase 2: conversation starters, scheduled greetings, admin settings, i18n
 - Phase 3: profiles, mood tracking, conversation memory
@@ -419,7 +436,7 @@ Restart the bot, then open your bot in Telegram and tap the Mini App button.
 - Phase 5: Mini App dashboard, FastAPI, RAG knowledge base
 - Phase 6 (partial): structured persona fields, preset library (`data/personas.json`), owner identity env vars
 - Phase 7 (partial): admin-gated API, contacts roster, persona playground, HTML admin console
-- **Telegram Business transport** (done): `business_connection` / `business_message` handlers, per-contact managed-chat memory, proactive greetings via `business_connection_id`
+- **Telegram Business transport** (done): `business_connection` / `business_message` handlers, per-contact managed-chat memory
 - **Reply debounce** (done): `REPLY_DEBOUNCE_SECONDS` batches rapid contact messages before one AI reply
 - Phase 8 (done): PostgreSQL-ready persistence, admin Mini App contacts/playground/stats, per-contact Business reply modes (suggest / off)
 - Phase 10 (done): rolling conversation summary for context beyond the recent window

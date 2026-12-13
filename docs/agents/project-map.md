@@ -6,7 +6,9 @@ to load every service. Shared constraints are in [AGENTS.md](../../AGENTS.md).
 
 | Task | Entry points | Focused tests under `tests/` |
 | --- | --- | --- |
+| Contact discovery and approval | `app/services/contact_access.py`, `app/database/repositories/contacts.py`, `app/api/admin_routes.py`, `app/web/index.html` | `test_contact_access.py`, `test_admin_roster.py`, `test_migration_upgrade.py` |
 | Contact delivery and debounce | `app/handlers/{business,messages,voice,incoming}.py`, `app/services/{settings,reply_debounce}_service.py` | `test_business_reply_mode.py`, `test_direct_reply_mode.py`, `test_reply_debounce_service.py` |
+| Draft freshness and owner replies | `app/services/{draft,processing_status,suggestions}_service.py`, `app/handlers/{incoming,voice}.py`, `app/api/admin_routes.py` | `test_draft_freshness.py`, `test_processing_status_service.py`, `test_contact_access.py` |
 | Reply policy and context | `app/services/reply_service.py`, `context_compiler.py`, `prompt_registry.py` | `test_reply_service.py`, `test_reply_sanitize.py`, `test_context_compiler.py`, `test_prompt_registry.py` |
 | Owner learning | `app/services/{owner_reply_pairing,learning_proposals,style,examples}_service.py` | `test_owner_reply_pairing.py`, `test_learning_proposals.py`, `test_style_service.py`, `test_examples_service.py` |
 | Facts and memory | `app/services/{contact_facts,summary,recall,rag}_service.py` | `test_contact_facts_service.py`, `test_summary_service.py`, `test_recall_service.py`, `test_rag_service.py` |
@@ -16,7 +18,7 @@ to load every service. Shared constraints are in [AGENTS.md](../../AGENTS.md).
 | Storage | `app/database/{schema,db}.py`, `app/database/repositories/`, `alembic/versions/` | `test_migrations.py`, `test_repositories.py`, feature tests that exercise upgrades |
 | Providers and jobs | `app/services/llm/`, `app/services/background_worker.py`, `app/api/main.py` | `test_llm_providers.py`, `test_background_worker.py` |
 | Experiments and routing | `app/services/{candidate_evaluation,shadow_review,model_decision,fine_tuning_gate,reply_decision,risk_routing}_service.py` | corresponding `test_*_service.py` files, `test_evals.py` |
-| Greetings | `app/jobs/greeting_jobs.py`, `app/services/greeting_schedule.py`, greeting services | `test_greeting_service.py`, `test_greeting_schedule.py`, `test_greeting_rules_service.py` |
+| Greeting settings and automatic delivery prevention | `app/main.py`, `app/jobs/greeting_jobs.py`, `app/handlers/incoming.py`, greeting services | `test_greeting_jobs.py`, `test_greeting_service.py`, `test_greeting_schedule.py`, `test_greeting_rules_service.py` |
 
 ## Current behavior versus historical documentation
 

@@ -51,6 +51,15 @@ class ProcessingStatusService:
     def set_generating(self, user_id: int, token: str) -> bool:
         return self._set(user_id, token, "generating")
 
+    def is_current(self, user_id: int, token: str) -> bool:
+        current = self.get(user_id)
+        return current is not None and current.token == token
+
+    def cancel(self, user_id: int) -> None:
+        """Invalidate the current request, including callbacks already inside a model call."""
+        with self._lock:
+            self._items.pop(user_id, None)
+
     def set_failed(self, user_id: int, token: str, error: str) -> bool:
         with self._lock:
             current = self._items.get(user_id)

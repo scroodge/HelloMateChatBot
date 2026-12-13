@@ -7,6 +7,7 @@ from telegram.ext import ContextTypes
 
 from app.handlers.helpers import get_language
 from app.i18n import translate
+from app.services.contact_access import ContactAccess
 from app.services.mood_service import MoodService
 
 
@@ -70,6 +71,13 @@ async def mood_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> N
 
     if update.callback_query is None or update.effective_user is None:
         return
+
+    # Buttons from an older chat remain clickable after approval is withdrawn.
+    user_id = update.effective_user.id
+    if user_id not in context.bot_data.get("admin_user_ids", set()):
+        contacts = context.bot_data.get("contact_access")
+        if not isinstance(contacts, ContactAccess) or contacts.grant(user_id) is None:
+            return
 
     mood_service = context.bot_data.get("mood_service")
     if not isinstance(mood_service, MoodService):

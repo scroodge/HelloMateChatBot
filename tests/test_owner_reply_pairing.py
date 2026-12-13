@@ -29,7 +29,7 @@ def test_pair_requires_owner_confirmation_before_recording_learning_outcome(tmp_
 
         pair = pairing.observe_owner_reply(owner_message)
         assert pair is not None
-        assert suggestions.get(suggestion.id).status == "pending"
+        assert suggestions.get(suggestion.id).status == "awaiting_review"
 
         assert pairing.confirm(pair.id) is True
         assert suggestions.get(suggestion.id).status == "owner_replied"

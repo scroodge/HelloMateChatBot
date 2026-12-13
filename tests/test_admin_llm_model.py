@@ -51,6 +51,7 @@ def _client(store: FakeSettings, provider: FakeProvider) -> TestClient:
         create_admin_router(
             "123:abc",
             {ADMIN_ID},
+            contacts=MagicMock(),
             profile_service=MagicMock(),
             mood_service=MagicMock(),
             memory_service=MagicMock(),

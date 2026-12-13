@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 
 import pytest
 
@@ -89,4 +90,40 @@ async def test_debounce_preserves_quote_for_the_specific_message() -> None:
             "Переведи)))\nЯ не поняла",
             "Для сообщения «Переведи)))»:\n" "Цитируемое сообщение (Я):\nбаланс так баланс",
         )
+    ]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("level", [logging.INFO, logging.DEBUG])
+@pytest.mark.parametrize("count", [1, 2])
+@pytest.mark.parametrize("fails", [False, True])
+async def test_debounce_logs_exclude_message_content(caplog, level, count, fails) -> None:
+    service = ReplyDebounceService(delay_seconds=10)
+    contact_id = 100000002
+    messages = ["Синтетическое первое сообщение", "Синтетическое второе сообщение"][:count]
+    quote = "Синтетическая цитата"
+    flushed: list[tuple[str, str | None]] = []
+
+    async def on_flush(text: str, reply_context: str | None) -> None:
+        flushed.append((text, reply_context))
+        if fails:
+            raise RuntimeError(f"{text}\n{reply_context}")
+
+    caplog.set_level(level, logger="app.services.reply_debounce_service")
+    for index, message in enumerate(messages):
+        await service.enqueue(
+            contact_id,
+            message,
+            reply_context=quote if index == 0 else None,
+            on_flush=on_flush,
+        )
+    await service.flush_now(contact_id)
+
+    assert flushed == [("\n".join(messages), f"Для сообщения «{messages[0]}»:\n{quote}")]
+    assert all(value not in caplog.text for value in [*messages, quote])
+    expected_levels = [logging.DEBUG if count == 1 else logging.INFO]
+    if fails:
+        expected_levels.append(logging.ERROR)
+    assert [record.levelno for record in caplog.records] == [
+        expected for expected in expected_levels if expected >= level
     ]

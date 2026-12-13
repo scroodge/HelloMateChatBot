@@ -28,6 +28,7 @@ from zoneinfo import ZoneInfo
 
 from app.services.assistant_task_service import MAX_TITLE_CHARS
 from app.services.assistant_time_grammar import parse_task_text
+from app.services.contact_access import contact_write, work_is_current
 from app.services.llm import complete_text
 
 logger = logging.getLogger(__name__)
@@ -170,6 +171,8 @@ class CommitmentExtractor:
         default_time: time,
         proposals_service: Any,
     ) -> None:
+        if not work_is_current():
+            return
         try:
             commitment = await self.extract(contact_user_id, text)
         except Exception:
@@ -185,14 +188,17 @@ class CommitmentExtractor:
             parsed = parse_task_text(phrase, now, zone, default_time, use_fallback=False)
             due = parsed.due if parsed.status == "ok" else None
         try:
-            proposals_service.propose_commitment(
-                owner_id=owner_id,
-                contact_user_id=contact_user_id,
-                contact_display_name=contact_display_name or str(contact_user_id),
-                title=commitment.title,
-                due=due,
-                owner_message=text,
-            )
+            with contact_write() as allowed:
+                if not allowed:
+                    return
+                proposals_service.propose_commitment(
+                    owner_id=owner_id,
+                    contact_user_id=contact_user_id,
+                    contact_display_name=contact_display_name or str(contact_user_id),
+                    title=commitment.title,
+                    due=due,
+                    owner_message=text,
+                )
         except ValueError:
             logger.info(
                 "Commitment proposal rejected by validation for contact %s", contact_user_id

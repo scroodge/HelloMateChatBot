@@ -8,6 +8,7 @@ from typing import Protocol
 from uuid import uuid4
 
 from app.models.generation import GenerationRequest, GenerationResult
+from app.services.contact_access import contact_write, work_is_current
 from app.services.llm.http_client import ProviderRequestError
 from app.services.local_model_priority import LocalModelPriorityGate
 from app.services.prompt_registry import (
@@ -54,6 +55,8 @@ class LLMService:
         except ProviderRequestError as exc:
             if not exc.retryable or self.fallback_provider is None:
                 self._record_error(trace_id, request, started_at, started, exc)
+                raise
+            if not work_is_current():
                 raise
             try:
                 result = await self.fallback_provider.generate(request)
@@ -102,27 +105,30 @@ class LLMService:
     ) -> None:
         if self.feedback_repository is None:
             return
-        self.feedback_repository.add_generation_run(
-            {
-                "trace_id": trace_id,
-                "user_id": request.contact_user_id,
-                "suggestion_id": None,
-                "purpose": request.purpose,
-                "provider": metadata.pop("provider"),
-                "model": metadata.pop("model"),
-                "prompt_version": request.prompt_version,
-                "context_policy_version": request.context_policy_version,
-                "response_id": metadata.pop("response_id", None),
-                "input_tokens": metadata.pop("input_tokens", None),
-                "output_tokens": metadata.pop("output_tokens", None),
-                "cached_tokens": metadata.pop("cached_tokens", None),
-                "latency_ms": latency_ms,
-                "finish_reason": metadata.pop("finish_reason", None),
-                "error_code": metadata.pop("error_code", None),
-                "fallback_chain": metadata.pop("fallback_chain", None),
-                "created_at": created_at.isoformat(),
-            }
-        )
+        with contact_write() as allowed:
+            if not allowed:
+                return
+            self.feedback_repository.add_generation_run(
+                {
+                    "trace_id": trace_id,
+                    "user_id": request.contact_user_id,
+                    "suggestion_id": None,
+                    "purpose": request.purpose,
+                    "provider": metadata.pop("provider"),
+                    "model": metadata.pop("model"),
+                    "prompt_version": request.prompt_version,
+                    "context_policy_version": request.context_policy_version,
+                    "response_id": metadata.pop("response_id", None),
+                    "input_tokens": metadata.pop("input_tokens", None),
+                    "output_tokens": metadata.pop("output_tokens", None),
+                    "cached_tokens": metadata.pop("cached_tokens", None),
+                    "latency_ms": latency_ms,
+                    "finish_reason": metadata.pop("finish_reason", None),
+                    "error_code": metadata.pop("error_code", None),
+                    "fallback_chain": metadata.pop("fallback_chain", None),
+                    "created_at": created_at.isoformat(),
+                }
+            )
 
     def _record_error(
         self,
@@ -210,6 +216,8 @@ async def complete_text(
     context_policy_version: str = BASELINE_CONTEXT_POLICY_VERSION,
 ) -> str:
     """Call the modern metadata API while tolerating legacy injected doubles."""
+    if not work_is_current():
+        return ""
     try:
         return await llm_service.complete(
             messages,

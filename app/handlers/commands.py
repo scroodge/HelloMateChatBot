@@ -2,15 +2,35 @@
 
 from __future__ import annotations
 
+from contextlib import nullcontext
+
 from telegram import Update, WebAppInfo
-from telegram.ext import ContextTypes
+from telegram.ext import ApplicationHandlerStop, ContextTypes
 
 from app.handlers.helpers import get_language, reply
 from app.handlers.memory import remember_for_assistant
 from app.i18n import supported_languages, translate
+from app.services.contact_access import ContactAccess
 from app.services.profile_service import ProfileService
 from app.services.rag_service import RAGService
 from app.services.settings_service import SettingsService
+
+
+async def guard_contact_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """Stop direct commands before they can create profiles, mood notes or RAG documents."""
+    user = update.effective_user
+    if user is None or user.id in context.bot_data.get("admin_user_ids", set()):
+        return
+    access = context.bot_data.get("contact_access")
+    command = (update.effective_message.text or "").split(maxsplit=1)[0].split("@")[0]
+    source = "start" if command == "/start" else "direct"
+    if not isinstance(access, ContactAccess):
+        raise ApplicationHandlerStop
+    grant = access.discover(user.id, user.full_name, source)
+    if grant is None:
+        raise ApplicationHandlerStop
+    # CallbackContext is shared only by the handlers of this update.
+    context.contact_grant = grant
 
 
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -19,6 +39,13 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     if update.effective_chat is None or update.effective_chat.type != "private":
         return
     if update.effective_message is None or update.effective_user is None:
+        return
+
+    user = update.effective_user
+    if user.id not in context.bot_data.get("admin_user_ids", set()):
+        access = context.bot_data.get("contact_access")
+        if isinstance(access, ContactAccess):
+            access.discover(user.id, user.full_name, "start")
         return
 
     profile_service = context.bot_data.get("profile_service")
@@ -169,7 +196,14 @@ async def remember_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -
     # While an assistant profile is active /remember writes the assistant's own memory (WI-1.3).
     if await remember_for_assistant(update, context, text):
         return
-    await rag_service.remember(update.effective_user.id, text)
+    grant = getattr(context, "contact_grant", None)
+    if grant is None and update.effective_user.id not in context.bot_data.get(
+        "admin_user_ids", set()
+    ):
+        return
+    with grant.bind() if grant else nullcontext():
+        if await rag_service.remember(update.effective_user.id, text) is None:
+            return
     await update.effective_message.reply_text(translate("remember_saved", language, text=text))
 
 

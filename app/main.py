@@ -43,6 +43,7 @@ from app.handlers.callbacks import callback_router
 from app.handlers.commands import (
     about,
     dashboard_command,
+    guard_contact_command,
     help_command,
     lang_command,
     profile_command,
@@ -66,7 +67,6 @@ from app.handlers.tasks import (
 from app.handlers.voice import private_voice_message
 from app.jobs.assistant_jobs import TelegramNotifier, register_assistant_jobs
 from app.jobs.budget_jobs import register_budget_jobs
-from app.jobs.greeting_jobs import register_greeting_jobs
 from app.services.assistant_actions import ActionExecutor
 from app.services.assistant_context import AssistantContextCompiler
 from app.services.assistant_data_service import AssistantDataService
@@ -87,8 +87,9 @@ from app.services.assistant_task_service import AssistantTaskService
 from app.services.budget_guard_service import BudgetGuardService
 from app.services.business_service import BusinessService
 from app.services.commitment_extractor import CommitmentExtractor
+from app.services.contact_access import ContactAccess
 from app.services.contact_facts_service import ContactFactsService
-from app.services.conversation_starter_service import ConversationStarterService
+from app.services.draft_service import DraftService
 from app.services.embedding_service import EmbeddingService
 from app.services.event_service import EventService
 from app.services.examples_service import ContactExamplesService
@@ -151,17 +152,21 @@ async def _close_llm_providers(application) -> None:
 def build_application(config: Config, database: Database, processing_status_service=None):
     """Build and configure the Telegram application."""
 
+    contacts = ContactAccess(database.contacts, config.admin_user_ids)
     event_service = EventService(database.events)
     greeting_service = GreetingService(database.greetings, config.timezone)
     greeting_rules_service = GreetingRulesService(database.greeting_rules)
+    processing_status_service = processing_status_service or ProcessingStatusService()
+    suggestions_service = SuggestionsService(database.suggestions, database.feedback)
+    drafts = DraftService(contacts, processing_status_service, suggestions_service)
     settings_service = SettingsService(
         database.settings,
         config.default_language,
         config.greeting_hour,
+        drafts=drafts,
     )
     # The owner can switch the Ollama chat model in the Mini App; ``LLM_MODEL`` stays the fallback.
     llm_model_settings = LlmModelSettings(settings_service, config.llm_model)
-    starter_service = ConversationStarterService(config.conversation_starters_path)
     profile_service = ProfileService(database.profiles, config.timezone_name)
     mood_service = MoodService(database.moods)
     memory_service = MemoryService(database.memory, config.memory_window_size)
@@ -246,13 +251,11 @@ def build_application(config: Config, database: Database, processing_status_serv
         database.learning_proposals, examples_service, facts_service
     )
     facts_service.on_protected = learning_proposals_service.propose_fact_correction_if_new
-    suggestions_service = SuggestionsService(database.suggestions, database.feedback)
     owner_reply_pairing_service = OwnerReplyPairingService(
         database.owner_reply_pairs,
         suggestions_service,
         memory_service,
     )
-    processing_status_service = processing_status_service or ProcessingStatusService()
     assistant_service = AssistantService(
         repository=database.assistant_profiles,
         memory_service=memory_service,
@@ -327,6 +330,7 @@ def build_application(config: Config, database: Database, processing_status_serv
         assistant_memories_repository=database.assistant_memories,
         embedding_service=embedding_service,
         background_jobs=database.background_jobs,
+        contacts=contacts,
     )
     recall_service = RecallService(
         memory_service=memory_service,
@@ -393,8 +397,9 @@ def build_application(config: Config, database: Database, processing_status_serv
     )
     application.bot_data["greeting_service"] = greeting_service
     application.bot_data["greeting_rules_service"] = greeting_rules_service
+    application.bot_data["contact_access"] = contacts
+    application.bot_data["draft_service"] = drafts
     application.bot_data["settings_service"] = settings_service
-    application.bot_data["starter_service"] = starter_service
     application.bot_data["profile_service"] = profile_service
     application.bot_data["mood_service"] = mood_service
     application.bot_data["memory_service"] = memory_service
@@ -486,8 +491,6 @@ def build_application(config: Config, database: Database, processing_status_serv
         )
         if provider is not None
     ]
-    application.bot_data["greeting_text"] = config.greeting_text
-    application.bot_data["timezone"] = config.timezone
     application.bot_data["admin_user_ids"] = config.admin_user_ids
     application.bot_data["default_language"] = config.default_language
     application.bot_data["mini_app_url"] = config.mini_app_url
@@ -495,10 +498,13 @@ def build_application(config: Config, database: Database, processing_status_serv
     application.bot_data["api_port"] = config.api_port
     application.bot_data["business_mode_enabled"] = config.business_mode_enabled
 
-    private_chat = filters.ChatType.PRIVATE
+    private_chat = filters.ChatType.PRIVATE & filters.UpdateType.MESSAGE
     # Any update from the owner proves the bot is not blocked: clear the flag (group -1 runs first
     # and does not stop the other handlers).
     application.add_handler(TypeHandler(Update, note_owner_activity), group=-1)
+    application.add_handler(
+        MessageHandler(private_chat & filters.COMMAND, guard_contact_command), group=-2
+    )
     application.add_handler(CommandHandler("start", start, filters=private_chat))
     application.add_handler(CommandHandler("help", help_command, filters=private_chat))
     application.add_handler(CommandHandler("about", about, filters=private_chat))
@@ -563,7 +569,6 @@ def build_application(config: Config, database: Database, processing_status_serv
     )
     application.add_handler(MessageHandler(private_chat & filters.VOICE, private_voice_message))
 
-    register_greeting_jobs(application, config)
     register_assistant_jobs(application)
     register_budget_jobs(application)
     return application

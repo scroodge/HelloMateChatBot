@@ -34,6 +34,7 @@ from app.database.schema import (
     assistant_tasks,
     conversation_message_embeddings,
     conversation_messages,
+    gift_analyses,
     metadata,
 )
 
@@ -59,7 +60,7 @@ def upgrade_from(
     engine = create_engine(url)
     metadata.create_all(engine)
     with engine.begin() as conn:
-        for name in added_tables:
+        for name in {*added_tables, "contact_access", "gift_analyses"}:
             conn.exec_driver_sql(f"DROP TABLE {name}")
         for index in drop_indexes:
             conn.exec_driver_sql(f"DROP INDEX {index}")
@@ -267,9 +268,11 @@ def test_conversation_scope_migration_backfills_from_the_sign_of_user_id(tmp_pat
     metadata.create_all(engine)  # everything else, at the shape of ccddeeff0003 (unaffected)
     with engine.begin() as conn:
         # assistant_directives and assistant_task_runs arrive in later revisions than this test
-        # targets (ee11223344ff and 16dbf43cff97 respectively).
+        # targets (ee11223344ff and 16dbf43cff97 respectively); gift_analyses is even newer.
+        conn.exec_driver_sql("DROP TABLE contact_access")
         conn.exec_driver_sql("DROP TABLE assistant_directives")
         conn.exec_driver_sql("DROP TABLE assistant_task_runs")
+        conn.exec_driver_sql("DROP TABLE gift_analyses")
 
     contact_id, assistant_id = 555000001, -(10_000_000_000_000 + 7)
     with engine.begin() as conn:
@@ -488,4 +491,89 @@ def test_assistant_task_runs_migration_keeps_existing_tasks(tmp_path: Path) -> N
                 created_at="2026-09-25T06:05:00+00:00",
             )
         )
+    engine.dispose()
+
+
+def test_contact_migration_requires_explicit_approval(tmp_path: Path) -> None:
+    from app.database.db import Database
+    from app.database.schema import contact_access, user_profiles, user_settings
+
+    url = f"sqlite:///{tmp_path / 'contact-upgrade.db'}"
+    contact = 10_000_000_000_001
+    when = "2026-09-27T12:00:00+00:00"
+
+    def seed(conn) -> None:
+        conn.execute(
+            insert(user_profiles).values(
+                user_id=contact, display_name="Test", created_at=when, last_seen_at=when
+            )
+        )
+        conn.execute(insert(user_settings).values(user_id=100000003))
+        for user_id in (contact, 100000004, -100000005):
+            conn.execute(
+                insert(conversation_messages).values(
+                    user_id=user_id,
+                    role="user",
+                    content="synthetic",
+                    created_at=when,
+                    scope="contact" if user_id > 0 else "assistant",
+                )
+            )
+
+    upgrade_from(url, "16dbf43cff97", [], seed)
+    # Verify Alembic itself before Database.open() can import any missing identities.
+    engine = create_engine(url)
+    with engine.connect() as conn:
+        migrated = conn.execute(select(contact_access)).mappings().all()
+        assert {row["user_id"] for row in migrated} == {contact, 100000003, 100000004}
+        assert all(row["approval_id"] is None and row["approved_by"] is None for row in migrated)
+    engine.dispose()
+    with Database(url) as db:
+        rows = {r["user_id"]: r for r in db.contacts.list_contacts(False)}
+        assert set(rows) == {contact, 100000003, 100000004}
+        assert rows[contact]["display_name"] == "Test"
+        assert all(r["source"] is None and r["discovered_at"] is None for r in rows.values())
+        assert db.contacts.list_contacts(True) == []
+        assert db.memory.count_messages(contact) == 1
+        assert db.memory.count_messages(-100000005) == 1
+
+
+def test_gift_analyses_migration_upgrade(tmp_path: Path) -> None:
+    url = f"sqlite:///{tmp_path / 'gift-upgrade.db'}"
+    contact = 100000002
+    when = "2026-12-13T10:00:00+00:00"
+
+    def seed(conn) -> None:
+        conn.execute(
+            insert(conversation_messages).values(
+                user_id=contact,
+                role="user",
+                content="synthetic",
+                created_at=when,
+                scope="contact",
+                authored_by="contact",
+            )
+        )
+
+    upgrade_from(url, "2ab6e7dc9f01", ["gift_analyses"], seed)
+
+    engine = create_engine(url)
+    inspector = inspect(engine)
+    assert "gift_analyses" in inspector.get_table_names()
+    columns = {c["name"] for c in inspector.get_columns("gift_analyses")}
+    assert columns == {c.name for c in gift_analyses.columns}
+    with engine.connect() as conn:
+        assert conn.execute(select(conversation_messages.c.content)).scalar_one() == "synthetic"
+        conn.execute(
+            insert(gift_analyses).values(
+                user_id=contact,
+                status="ready",
+                created_at=when,
+                updated_at=when,
+            )
+        )
+        saved = conn.execute(
+            select(gift_analyses.c.message_count, gift_analyses.c.source_message_max_id)
+        ).one()
+        assert saved == (0, 0)
     engine.dispose()

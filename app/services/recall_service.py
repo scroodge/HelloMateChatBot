@@ -17,6 +17,7 @@ import asyncio
 import logging
 
 from app.services.assistant_scope import is_assistant_key
+from app.services.contact_access import contact_write, work_is_current
 from app.services.embedding_service import EmbeddingService, batch_cosine_similarity
 from app.services.memory_service import MemoryService
 
@@ -64,7 +65,12 @@ class RecallService:
     async def maybe_index(self, user_id: int) -> None:
         """Index unindexed contact messages up to backfill_batch at a time."""
 
-        if not self.enabled or is_assistant_key(user_id) or user_id in self._in_progress:
+        if (
+            not work_is_current()
+            or not self.enabled
+            or is_assistant_key(user_id)
+            or user_id in self._in_progress
+        ):
             return
 
         self._in_progress.add(user_id)
@@ -81,18 +87,26 @@ class RecallService:
 
             new_watermark = watermark
             for msg in messages:
+                if not work_is_current():
+                    return
                 if msg.id is None:
                     continue
                 try:
                     embedding = await self.embedding_service.embed(msg.content)
-                    self.memory_service.add_message_embedding(msg.id, user_id, embedding)
+                    with contact_write() as allowed:
+                        if not allowed:
+                            return
+                        self.memory_service.add_message_embedding(msg.id, user_id, embedding)
                     new_watermark = max(new_watermark, msg.id)
                 except Exception:
                     logger.exception("Failed to embed message %s for contact %s", msg.id, user_id)
                     break  # stop on first error; retry next time
 
             if new_watermark > watermark:
-                self.memory_service.set_recall_watermark(user_id, new_watermark)
+                with contact_write() as allowed:
+                    if not allowed:
+                        return
+                    self.memory_service.set_recall_watermark(user_id, new_watermark)
                 logger.info(
                     "Recall index updated for contact %s: watermark %d → %d (%d msgs)",
                     user_id,
@@ -118,7 +132,7 @@ class RecallService:
         LLM.  Only messages above min_score are included.
         """
 
-        if not self.enabled or not query or is_assistant_key(user_id):
+        if not self.enabled or not query or is_assistant_key(user_id) or not work_is_current():
             return ""
 
         try:
@@ -127,6 +141,8 @@ class RecallService:
             logger.exception("Failed to embed query for recall (contact %s)", user_id)
             return ""
 
+        if not work_is_current():
+            return ""
         pairs = self.memory_service.list_embeddings_for_user(user_id)
         if not pairs:
             return ""
@@ -149,6 +165,8 @@ class RecallService:
         scores = await asyncio.to_thread(
             batch_cosine_similarity, query_embedding, [embedding for _, embedding in candidates]
         )
+        if not work_is_current():
+            return ""
         scored: list[tuple[float, int]] = [
             (score, message_id)
             for (message_id, _), score in zip(candidates, scores, strict=True)

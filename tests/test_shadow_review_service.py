@@ -67,12 +67,19 @@ async def test_shadow_review_uses_same_compiled_messages_and_blinds_mapping(monk
     candidate_service = MagicMock()
     candidate_service.generate_shadow = AsyncMock(
         return_value=GenerationResult(
-            text="Ответ кандидата", provider="openai", model="gpt-5-mini", response_id=None,
-            input_tokens=1, output_tokens=1, cached_tokens=None, finish_reason="stop", latency_ms=1,
+            text="Ответ кандидата",
+            provider="openai",
+            model="gpt-5-mini",
+            response_id=None,
+            input_tokens=1,
+            output_tokens=1,
+            cached_tokens=None,
+            finish_reason="stop",
+            latency_ms=1,
         )
     )
     jobs = MagicMock()
-    service = ShadowReviewService(repository, reply_service, candidate_service, jobs)
+    service = ShadowReviewService(repository, reply_service, candidate_service, jobs, MagicMock())
     monkeypatch.setattr("app.services.shadow_review_service.random.choice", lambda _: True)
 
     queued = service.queue(7, "candidate-gpt5", "Привет! Как дела?")
@@ -88,7 +95,9 @@ async def test_shadow_review_uses_same_compiled_messages_and_blinds_mapping(monk
 
 
 def test_resolved_blind_review_reveals_whether_baseline_won() -> None:
-    service = ShadowReviewService(FakeRepository(), MagicMock(), MagicMock(), MagicMock())
+    service = ShadowReviewService(
+        FakeRepository(), MagicMock(), MagicMock(), MagicMock(), MagicMock()
+    )
     service._repository.review.mapping = "b=baseline"  # type: ignore[attr-defined]
 
     result = service.resolve(1, "b")

@@ -1,7 +1,9 @@
 # Personal assistant: documentation index
 
-Status: design (2026-09-26). Nothing here is implemented yet; each document says what is
-verified against code. This index replaced `docs/PERSONAL_ASSISTANT_PLAN.md`.
+Current direction (2026-12-12). Maintain the existing owner assistant, tasks and
+reminders. General tools, MCP and additional autonomy are deferred. See the
+[contact plan](../CONTACT_PLAN.md) for active development and the
+[backlog](BACKLOG.md) for status. Earlier design notes describe the original scope.
 
 ## Reading order
 
@@ -41,7 +43,7 @@ verified against code. This index replaced `docs/PERSONAL_ASSISTANT_PLAN.md`.
   contact pillar (commitment proposals from the owner's own messages, nudge drafts in the
   Suggest Inbox) with draft-only trust and measured quality.
 
-## Path to autonomy
+## Path to autonomy (deferred)
 
 Later autonomy is an extension of the same pipeline: `collect → decide → execute → log`,
 a `Decider` interface (rules first, LLM proposer later), typed actions through one executor,

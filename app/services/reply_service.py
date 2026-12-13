@@ -8,6 +8,7 @@ from datetime import datetime
 
 from app.i18n import language_name, translate
 from app.models.context import CompiledContext, ContextBlock
+from app.services.contact_access import work_is_current
 from app.services.context_compiler import ContextCompiler, context_block
 from app.services.llm import LLMService, complete_text
 from app.services.memory_service import MemoryService
@@ -241,12 +242,10 @@ class ReplyService:
     ) -> str | None:
         """Generate a reply draft without recording it to memory.
 
-        Used in suggest mode — the owner receives the draft via DM and pastes it
-        manually; the pasted message arrives as an owner-side business message and
-        gets recorded through the normal sender_is_owner path.
+        In suggest mode the caller places the draft in the owner's private inbox.
         """
 
-        if not self.enabled:
+        if not self.enabled or not work_is_current():
             return None
 
         language = self.settings_service.get_language(user_id)
@@ -254,6 +253,11 @@ class ReplyService:
             messages = await self._build_messages(
                 user_id, user_message, language, reply_context=reply_context
             )
+            if (
+                not work_is_current()
+                or self.settings_service.get_business_reply_mode(user_id) == "off"
+            ):
+                return None
             reply = await complete_text(
                 self.llm_service,
                 messages,
@@ -387,11 +391,15 @@ class ReplyService:
         mood = self.mood_service.latest_mood(user_id)
         summary = self.memory_service.get_summary(user_id)
         rag_context = ""
-        if self.rag_service is not None:
+        if self.rag_service is not None and work_is_current():
             rag_context = await self.rag_service.retrieve_context(user_id, user_message)
 
         weather_context = ""
-        if self.weather_service is not None and is_weather_query(user_message):
+        if (
+            self.weather_service is not None
+            and work_is_current()
+            and is_weather_query(user_message)
+        ):
             weather_context = await self.weather_service.get_context(language) or ""
 
         blocks: list[ContextBlock] = [
@@ -435,7 +443,7 @@ class ReplyService:
                     freshness_at=_freshness_at(getattr(summary, "updated_at", None)),
                 )
             )
-        if self.recall_service is not None:
+        if self.recall_service is not None and work_is_current():
             recall_context = await self.recall_service.retrieve(
                 user_id, user_message, exclude_recent_n=self.memory_service.window_size
             )

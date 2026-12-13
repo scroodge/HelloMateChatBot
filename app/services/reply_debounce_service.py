@@ -20,6 +20,7 @@ class _PendingPart:
 
 @dataclass
 class _PendingBuffer:
+    approval_id: str | None = None
     parts: list[_PendingPart] = field(default_factory=list)
     on_flush: FlushCallback | None = None
     task: asyncio.Task[None] | None = None
@@ -43,6 +44,7 @@ class ReplyDebounceService:
         *,
         reply_context: str | None = None,
         on_flush: FlushCallback,
+        approval_id: str | None = None,
     ) -> None:
         """Buffer a message and (re)start the debounce timer."""
 
@@ -50,8 +52,10 @@ class ReplyDebounceService:
             return
 
         buffer = self._buffers.get(contact_user_id)
-        if buffer is None:
-            buffer = _PendingBuffer()
+        if buffer is None or buffer.approval_id != approval_id:
+            if buffer is not None and buffer.task is not None:
+                buffer.task.cancel()
+            buffer = _PendingBuffer(approval_id=approval_id)
             self._buffers[contact_user_id] = buffer
 
         buffer.parts.append(
@@ -109,12 +113,16 @@ class ReplyDebounceService:
         # logs; DEBUG for the common single-message case to avoid noise.
         log = logger.info if len(buffer.parts) > 1 else logger.debug
         log(
-            "Debounced reply for contact %s (%d parts): %r",
+            "Debounced reply for contact %s (%d parts)",
             contact_user_id,
             len(buffer.parts),
-            combined[:120],
         )
         try:
             await buffer.on_flush(combined, combined_reply_context)
-        except Exception:
-            logger.exception("Debounced flush failed for contact %s", contact_user_id)
+        except Exception as exc:
+            # Callback exception messages can contain conversation text.
+            logger.error(
+                "Debounced flush failed for contact %s (%s)",
+                contact_user_id,
+                type(exc).__name__,
+            )

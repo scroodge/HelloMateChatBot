@@ -267,6 +267,8 @@ def api(db):
     seed(db)
     profiles.get_or_create_profile(CONTACT)
     profiles.get_or_create_profile(KEY)
+    db.contacts.discover(CONTACT, None, "direct")
+    assert client.put(f"/api/admin/users/{CONTACT}/approval").status_code == 200
     return client
 
 

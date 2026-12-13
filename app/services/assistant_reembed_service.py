@@ -22,6 +22,8 @@ from __future__ import annotations
 import logging
 from typing import Any
 
+from app.services.contact_access import ContactAccess
+
 logger = logging.getLogger(__name__)
 
 JOB_TYPE = "reembed_index"
@@ -37,6 +39,7 @@ class AssistantReembedService:
         assistant_memories_repository: Any,
         embedding_service: Any,
         background_jobs: Any,
+        contacts: ContactAccess,
         batch_size: int = DEFAULT_BATCH_SIZE,
     ) -> None:
         self.memory_repository = memory_repository
@@ -44,6 +47,7 @@ class AssistantReembedService:
         self.embedding_service = embedding_service
         self.background_jobs = background_jobs
         self.batch_size = batch_size
+        self.contacts = contacts
 
     def start(self, target_model: str | None = None) -> list[str]:
         """Enqueue the first batch of every sweep. Returns the idempotency keys used.
@@ -99,26 +103,45 @@ class AssistantReembedService:
     async def _process_conversation_batch(
         self, scope: str, target_model: str, after_id: int
     ) -> None:
-        rows = self.memory_repository.list_stale_embeddings(
-            scope=scope, target_model=target_model, after_id=after_id, limit=self.batch_size
-        )
+        # A removal and subsequent re-add must not revive the rest of an old batch.
+        with self.contacts.repository.lock:
+            rows = self.memory_repository.list_stale_embeddings(
+                scope=scope, target_model=target_model, after_id=after_id, limit=self.batch_size
+            )
+            grants = {
+                user_id: self.contacts.grant(user_id)
+                for user_id in {row[1] for row in rows}
+                if scope == "contact"
+            }
         if not rows:
             logger.info(
                 "Re-embed: conversation sweep (%s) is complete under %s", scope, target_model
             )
             return
         next_after_id = after_id
-        for message_id, _user_id, content in rows:
-            embedding = await self.embedding_service.embed(content)
-            self.memory_repository.update_embedding(
-                message_id,
-                embedding=embedding,
-                embedding_model=target_model,
-                embedding_dim=len(embedding) // 4,
-            )
+        for message_id, user_id, content in rows:
             next_after_id = max(next_after_id, message_id)
+            if scope == "contact":
+                grant = grants[user_id]
+                if grant is None or not grant.current():
+                    continue
+                embedding = await self.embedding_service.embed(content)
+                with grant.repository.lock:
+                    if grant.current():
+                        self._save_vector(message_id, embedding, target_model)
+            else:
+                embedding = await self.embedding_service.embed(content)
+                self._save_vector(message_id, embedding, target_model)
         if len(rows) == self.batch_size:
             self._enqueue_conversation(scope, target_model, after_id=next_after_id)
+
+    def _save_vector(self, message_id: int, embedding: bytes, target_model: str) -> None:
+        self.memory_repository.update_embedding(
+            message_id,
+            embedding=embedding,
+            embedding_model=target_model,
+            embedding_dim=len(embedding) // 4,
+        )
 
     async def _process_memory_batch(self, target_model: str, after_id: int) -> None:
         rows = self.assistant_memories_repository.list_stale(

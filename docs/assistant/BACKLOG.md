@@ -1,8 +1,9 @@
-# Personal assistant backlog
+# HelloMate backlog
 
-Single place to control plan execution. Scope and acceptance criteria live in
-[IMPLEMENTATION_SPEC.md](IMPLEMENTATION_SPEC.md); borrowed designs in
-[BORROWED_SOLUTIONS.md](BORROWED_SOLUTIONS.md).
+Единый список задач и статусов. Текущий приоритет на 2026-12-12 —
+[помощь в переписке](../CONTACT_PLAN.md). Спецификация личного ассистента
+остаётся в [IMPLEMENTATION_SPEC.md](IMPLEMENTATION_SPEC.md), заимствования
+описаны в [BORROWED_SOLUTIONS.md](BORROWED_SOLUTIONS.md).
 
 ## Working rules (mandatory for agents)
 
@@ -21,9 +22,35 @@ Single place to control plan execution. Scope and acceptance criteria live in
 5. Adding or splitting items is allowed; keep IDs stable. Mirror to a GitHub issue when the
    item is accepted (`Issue` column).
 
-Statuses: `todo` · `in-progress` · `blocked` · `done` · `dropped`.
+Statuses: `todo` · `in-progress` · `blocked` · `deferred` · `done` · `dropped`.
+Items marked `deferred` are outside the active plan until the owner reprioritizes them.
 
-## Milestones
+## Активный план переписки
+
+**HM-REV-01, HM-REV-05, HM-REV-04 и HM-CHAT-01 завершены локально.
+В работе HM-CHAT-02.** Критерии задач ревью сохранены в разделе
+[ревью](#общий-план-разработки-после-ревью).
+Порядок работ, проверки и условия завершения пилота описаны в
+[плане переписки](../CONTACT_PLAN.md). Две недели наблюдений начинаются
+после готовности функций и отдельного запуска пилота владельцем.
+
+| ID | Приоритет | Статус | Зависит от | Обновлено | Результат и проверка |
+|---|---|---|---|---|---|
+| HM-CHAT-01 | P1 | done | HM-REV-01, HM-REV-05, HM-REV-04 | 2026-12-12 | Запоздалый черновик не заменяет свежий. Новая реплика, ответ владельца, отзыв допуска и переход в `off` закрывают старую подсказку. Ответ во время ожидания сохраняет переписку без генерации. Подтверждение обучения остаётся отдельным действием. |
+| HM-CHAT-02 | P1 | in-progress | HM-CHAT-01 | 2026-12-12 | Проверяем две реплики подряд, однократное подтверждение пары, согласованную отмену и отказ по устаревшим кнопкам. |
+| HM-CHAT-03 | P1 | todo | HM-REV-04 | 2026-12-12 | Свежесть памяти. При сбое видна дата последнего успешного обновления, число фоновых повторов ограничено, после восстановления данные обновляются. |
+| HM-CHAT-04 | P1 | todo | HM-CHAT-01, HM-CHAT-02 | 2026-12-12 | Измерение пользы. Опрос значка не создаёт просмотр. Копирование и ответ различаются, сохранённый черновик связан с генерацией. |
+| HM-CHAT-05 | P1 | todo | HM-CHAT-01, HM-CHAT-04 | 2026-12-12 | Экран «Кому ответить». Скрытие, возврат и закрытие после ответа проверены в личном чате и Telegram Business. |
+| HM-CHAT-06 | P1 | todo | HM-CHAT-03, HM-CHAT-05, HM-REV-06, HM-REV-07 | 2026-12-12 | Карточка «На чём остановились». Договорённость и открытый вопрос проверяемы по источникам. Карточка работает без генерации ответа. |
+| HM-CHAT-07 | P1 | todo | HM-CHAT-06 | 2026-12-12 | «Помоги ответить». Генерация по нажатию выбирается для отдельного чата в `suggest`. Редактирование и копирование приватны. Проверен возврат к прежней настройке. |
+| HM-CHAT-08 | P2 | todo | HM-CHAT-07 | 2026-12-12 | Пилот 7 + 7 дней. Сравнить пользу контекста и подсказок, расход генераций и сбои. Зафиксировать решение владельца или недостаток данных. |
+| HM-CHAT-09 | P2 | done | HM-REV-04 | 2026-12-13 | «Помощник по подаркам» в Mini App: анализ сохранённой переписки по кнопке, кэш на контакт, цитаты берутся из БД, очистка вместе с историей. 22 новых теста, миграция `b7c1d2e3f4a5`, pytest 1 463, Eval Lab 50/50. |
+
+**Поддержка.** HM-REV-02, HM-REV-03 и HM-REV-08 остаются исправлениями
+существующего ассистента. HM-REV-09 ведётся отдельно от продуктовых изменений.
+Эти задачи не требуют внедрения универсальных инструментов.
+
+## Personal assistant milestones
 
 - **M0 — Documentation and baseline:** P0 items.
 - **M1 — Local assistant with task follow-up (trimmed after two reviews):** WI-0.1a, WI-0.2,
@@ -31,7 +58,7 @@ Statuses: `todo` · `in-progress` · `blocked` · `done` · `dropped`.
   Telegram's own voice-to-text and no transcription model is planned. M1 makes no LLM call (WI-1.1 moved to M2); no memory, no LLM task extraction, no
   autonomy levels, no risk classes.
 - **M2 — Memory and observability:** WI-1.2 … WI-1.4, WI-2.x, WI-3.6, WI-3.7.
-- **M3 — Tools and extensions:** Phases 4–5.
+- **M3 — Tools and extensions (deferred):** Phases 4–5.
 
 ## Items
 
@@ -79,15 +106,96 @@ Statuses: `todo` · `in-progress` · `blocked` · `done` · `dropped`.
 | WI-2.4 | Local-model priority for contact drafts over assistant calls | P2 | done | WI-1.1 | — | 2026-09-27 | `LocalModelPriorityGate` (`app/services/local_model_priority.py`): a contact call marks itself in flight for its duration; an assistant call waits (`asyncio.Event`) until no contact call is in flight before it starts. Wired into `LLMService.complete()` itself (both pillars' live-chat calls already funnel through it), gated by two new keyword-only constructor params (`priority_gate`, `is_assistant`), both `None`/`False` by default so every existing construction and test is unaffected. `app/main.py` builds one shared gate only when `config.assistant_llm_*` resolves to the exact same `(provider, base_url, model)` as the contact group (today's real deployment has no `ASSISTANT_LLM_*` override, so this is live there) — an explicit override needs no gate at all, since the backends can never contend. Deliberately narrow: gates the live-chat reply path only, not the auxiliary facts/summary/style calls, which run on their own refresh intervals and are not latency-sensitive. 11 new tests (`test_local_model_priority.py`, two in `test_config_llm.py`) with deterministic `asyncio.Event` synchronization, no real timing/sleep-based flakiness; confirms an assistant call waits behind an in-flight contact call, a contact call never waits for the assistant, two assistant calls run concurrently with each other, and the no-gate case is unchanged. |
 | WI-2.5 | SQLite hardening: WAL, busy timeout, BEGIN IMMEDIATE for leases, online backup check | P2 | done | WI-0.1a | — | 2026-09-26 | WAL + busy_timeout 30 s + synchronous NORMAL on every SQLite connection (`db.py`), pragma and two-thread contention tests, backup procedure in BASELINE §D. Deferred to WI-3.4: `BEGIN IMMEDIATE` for the lease. Dropped: "executor retries once" (there is no executor; the 30 s timeout covers it). Prod WAL state not re-checked; the pragma is persistent once the new code starts |
 | WI-2.6 | Vectorized, off-loop similarity search (numpy or cached matrix) | P2 | done | — | — | 2026-09-27 | New `batch_cosine_similarity(query, candidates)` in `embedding_service.py`: unpacks the query once and every candidate into one numpy matrix, computes all dot products/norms in a single vectorized pass, returns per-candidate scores index-aligned with the input (same -1.0 sentinel as the old pairwise `cosine_similarity` for a dimension mismatch or a zero vector). Wired into the four per-turn read/recall hot paths — `RecallService.retrieve()` (contact recall, the one explicitly measured), `AssistantHistoryService.search()`, `AssistantMemoryService.recall()`, `RAGService.retrieve_context()` — each now builds its candidate list first, then does `await asyncio.to_thread(batch_cosine_similarity, ...)`, then keeps its own existing sort/tie-break/boost/dedup logic completely unchanged (only how the raw per-pair score gets computed changed, not how results are ranked). `AssistantMemoryService._find_duplicate()` (write-path dedup, bounded by the transient cap, not a per-turn path) deliberately left on the old pure-Python loop — lower value, and folding it in would have meant making a write path async-through-a-thread for no measured benefit. Storage format (float32 blobs) unchanged; `sqlite-vec` not evaluated (nowhere near the ~100k-vectors/owner threshold). Added `numpy~=2.1` to `requirements.txt`. Tests: `tests/test_embedding_service.py` (8, incl. exact pairwise-match on a fixture, mixed/zero/mismatched-dimension sentinels, and a real timing assertion — ≥10x faster on 5,000 384-dim vectors, ~150-300x observed locally) plus one new test in `test_recall_service.py` proving `retrieve()` does not block the event loop during scoring (a monkeypatched slow scorer + a concurrent 10ms ticker task that keeps advancing throughout). Full suite and the eval gate stay green. |
-| WI-4.1 | Tool registry | P4 | todo | WI-3.4 | — | 2026-09-26 | Spec after M1 use |
-| WI-4.2 | Consent Gate | P4 | todo | WI-4.1 | — | 2026-09-26 | BORROWED S8 |
-| WI-4.3 | Read-only tools (search, fetch, notes) | P4 | todo | WI-4.2 | — | 2026-09-26 | The backend research in ADR 0006 (done for WI-3.16) applies here too if that lighter item ships first and this later wraps the same backend behind the Consent Gate. |
-| WI-5.1 | MCP bridge | P5 | todo | WI-4.2 | — | 2026-09-26 | |
-| WI-5.2 | Autonomy levels 1–2 (LLM Decider) | P5 | todo | WI-3.5, WI-4.2 | — | 2026-09-26 | Offline eval from action log first |
+| WI-4.1 | Tool registry | P4 | deferred | WI-3.4 | — | 2026-12-12 | General tools are outside the contact plan. Spec after M1 use. |
+| WI-4.2 | Consent Gate | P4 | deferred | WI-4.1 | — | 2026-12-12 | Deferred with the registry (BORROWED S8). Existing owner approvals remain mandatory. |
+| WI-4.3 | Read-only tools (search, fetch, notes) | P4 | deferred | WI-4.2 | — | 2026-12-12 | Deferred with the tool framework. Retain the existing WI-3.16 search path and ADR 0006 research. |
+| WI-5.1 | MCP bridge | P5 | deferred | WI-4.2 | — | 2026-12-12 | No MCP integration in the contact plan. |
+| WI-5.2 | Autonomy levels 1–2 (LLM Decider) | P5 | deferred | WI-3.5, WI-4.2 | — | 2026-12-12 | Keep rule-based follow-up. Offline eval from action log before any future change. |
+
+## Общий план разработки после ревью
+
+Приоритеты ниже отражают влияние на контроль владельца, доставку и сохранность
+данных. У каждой задачи отдельный критерий готовности.
+
+| ID | Приоритет | Статус | Обновлено | Задача и критерий готовности |
+|---|---|---|---|---|
+| HM-REV-01 | P1 | done | 2026-12-12 | Убрана автоотправка приветствий по таймеру и при входящем сообщении. В `tests/test_greeting_jobs.py` Telegram-заглушка проверяет общее расписание и отдельные правила в личных чатах и Telegram Business для `suggest`, `off` и старого `auto`. Даты отправки и память о сообщениях бота не меняются. |
+| HM-REV-02 | P1 | todo | 2026-12-07 | Починить подтверждение предложения задачи в Mini App. Тест собранного FastAPI покрывает проверку владельца, создание одной задачи и согласованное закрытие предложения при повторном подтверждении или сбое. |
+| HM-REV-03 | P1 | todo | 2026-12-07 | Привязать действие из Telegram к конкретному повтору задачи. Старые кнопки не меняют следующий повтор. Переход и запись истории согласованы, поведение отмены покрыто тестом. |
+| HM-REV-04 | P1 | done | 2026-12-12 | Владелец вручную подтверждает обнаруженные чаты в Mini App. До этого сохраняются только данные обнаружения. Отзыв останавливает обработку, включая запись запоздалых результатов. История очищается отдельно. Проверены миграция, оба канала, голос, текст и фоновые задачи. |
+| HM-REV-05 | P1 | done | 2026-12-12 | Убрано содержимое переписки из журналов debounce, включая текст исключений. Восемь новых проверок покрывают одиночное сообщение, серию, цитату и сбой обработчика при INFO и DEBUG. Весь pytest прошёл (1 384 теста). |
+| HM-REV-06 | P2 | todo | 2026-12-07 | Согласовать модель эмбеддинга и метаданные отложенной переиндексации. Тест воспроизводит смену конфигурации между постановкой и выполнением задачи. |
+| HM-REV-07 | P2 | todo | 2026-12-07 | Согласовать сборку контекста черновика и предпросмотра, включая recall и теневое сравнение. Проверить обе точки входа с отдельными клиентами каждого цикла событий. |
+| HM-REV-08 | P2 | todo | 2026-12-07 | Перепроверять паузу перед отправкой каждого уведомления и учитывать отложенные задачи в вечерней сводке. Счётчики обновляются только для подтверждённых действий. |
+| HM-REV-09 | P2 | todo | 2026-12-07 | Зафиксировать время в тесте погоды и устранить текущие ошибки Ruff и Black. Pytest и оба офлайн Eval проходят вместе со статическими проверками. |
+
+### HM-REV-04 — Ручное добавление контактов
+
+- Основной список «Контакты» содержит только записи, добавленные владельцем.
+  Кнопка «Добавить контакт» открывает отдельный список «Обнаруженные чаты».
+  Владелец выбирает чат и явно подтверждает добавление.
+- Личное сообщение боту, `/start`, события Telegram Business и создание
+  настроек сами по себе не добавляют контакт в основной список.
+- Сервер проверяет Telegram ID владельца при добавлении и удалении контакта.
+  Подтверждение хранится отдельно от профиля и настроек пользователя.
+- До подтверждения в «Обнаруженных чатах» сохраняются только имя, Telegram ID,
+  источник и дата обнаружения. Допуск проверяется до сохранения или обработки
+  текста и голоса, извлечения фактов, обновления сводок и стиля, индексации
+  и подготовки предложений. После добавления эти операции выполняются согласно
+  настройкам контакта.
+- Допуск проверяется перед генерацией контактного черновика в личном чате
+  и Telegram Business. Режим `off` блокирует генерацию и для добавленных
+  контактов. Проверка учитывает отзыв допуска, пока сообщение ждёт обработки.
+- Существующие записи доступны для ручного просмотра и подтверждения.
+  Удаление из основного списка отзывает допуск и останавливает дальнейшую
+  обработку и обучение, включая ожидающие фоновые операции. Уже накопленная
+  история сохраняется. Владелец может очистить её отдельным действием.
+  Для новых обнаружений сохраняются подтверждённый источник и время первого
+  события. Для старых записей без подтверждённого источника отображается
+  «Источник неизвестен».
+- Тесты покрывают автоматическое обнаружение без сохранения содержимого,
+  отказ в добавлении другим пользователем, ручное добавление владельцем,
+  отзыв допуска с ожидающей фоновой работой и отдельную очистку истории.
+  Проверяются личный чат и Telegram Business.
+
+### Текущее поведение списка контактов
+
+После миграции `2ab6e7dc9f01` прежние контакты нужно подтвердить вручную.
+В Mini App откройте «Контакты» → «Добавить контакт». В «Обнаруженных чатах»
+можно посмотреть последние десять сохранённых сообщений и подтвердить добавление.
+Для записей без достоверного источника указан «Источник неизвестен».
+Пропущенные до подтверждения сообщения не обрабатываются задним числом.
+
+В [API](../../app/api/admin_routes.py) основной список возвращает только
+подтверждённые контакты. [Допуск](../../app/services/contact_access.py) действует
+на время одного добавления. После удаления и повторного добавления результаты
+старых операций отбрасываются. Отдельная очистка удаляет сообщения, сводку
+и поисковый индекс. Факты, стиль, примеры и записи о черновиках сохраняются.
+Проверки описаны в [интеграционных тестах](../../tests/test_contact_access.py)
+и [тесте перехода со старой базы](../../tests/test_migration_upgrade.py).
 
 ## Change log
 
+- 2026-12-13 — HM-CHAT-09 завершена локально. Помощник по подаркам в Mini App
+  анализирует сохранённую переписку по нажатию, хранит результат на контакт и
+  показывает идеи с цитатами из базы. Черновики бота в анализ не попадают,
+  отзыв допуска останавливает фоновую задачу, очистка истории удаляет анализ.
+  Добавлены таблица `gift_analyses` и миграция `b7c1d2e3f4a5`, 22 теста, весь
+  pytest прошёл (1 463), Eval Lab 50/50. Выпуска не было.
+- 2026-12-12 — HM-CHAT-01 завершена локально. В [23 новых тестах](../../tests/test_draft_freshness.py)
+  проверены обратный порядок завершения запросов, текст и голос в обоих каналах,
+  ответ владельца и смена режима. Прошли все 1 428 тестов, Eval Lab 50/50
+  и assistant eval 305/305. Выпуска не было.
+- 2026-12-12 — HM-REV-04 завершена локально. Прошли 1 405 тестов, Eval Lab
+  50/50 и assistant eval 305/305. На временной базе проверены обновление SQLite
+  и управление контактами в Mini App на ширине 375 пикселей. Выпуска не было.
+- 2026-12-12: HM-REV-01 завершена локально. 19 новых тестов, весь pytest прошёл
+  (1 376), Eval Lab 50/50, assistant eval 305/305. Настройки расписаний сохранены.
+- 2026-12-12: согласован фокус на переписке. Добавлены HM-CHAT-01–08, повышен
+  приоритет HM-REV-05. WI-4.1–4.3 и WI-5.1–5.2 отложены. Пилот ещё не запущен.
 - 2026-09-26: backlog created; DOC-1, DOC-2 completed.
+- 2026-12-07: добавлены HM-REV-01–09 по ревью проекта и наблюдению владельца о списке контактов.
+- 2026-12-08: в HM-REV-04 согласовано хранение только данных обнаружения до подтверждения контакта и остановка обучения при отзыве допуска.
 - 2026-09-26: second readiness review (verdict READY WITH FIXES) applied (DOC-6): lease token
   and 0-row discard for callbacks during a send, recurring give-up sets the next occurrence,
   storm digest transition and digest selector, `assistant_blocked` flag, pending-input state,

@@ -9,7 +9,7 @@ Local models (Ollama) cost nothing per token, so only cloud providers (``openai`
 ``anthropic``) count toward the budget; a local-only deployment (today's production) always
 reads as 0 used, no configured cap. A pillar's purpose strings all start with "assistant"
 (``assistant``, ``assistant_memory_filter``, ``assistant_task_parse``); everything else is the
-contacts pillar (``draft``, ``facts``, ``preview``, ``reply``, ``style``, ``summary``).
+contacts pillar (``draft``, ``facts``, ``gift``, ``preview``, ``reply``, ``style``, ``summary``).
 
 Deliberately non-blocking: a miscalibrated cap must never silently stop the bot from replying.
 If a hard stop is wanted later, this is the seam to add it at.

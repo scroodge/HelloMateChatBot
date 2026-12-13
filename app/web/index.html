@@ -178,6 +178,21 @@
       border: 1px solid var(--border);
       white-space: nowrap;
     }
+    .gift-idea {
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 10px;
+      margin-top: 8px;
+      background: var(--bg2);
+    }
+    .gift-quote {
+      font-size: 12px;
+      color: var(--hint);
+      border-left: 2px solid var(--hint);
+      padding-left: 8px;
+      margin-top: 6px;
+      white-space: normal;
+    }
     .subnav {
       display: flex;
       gap: 6px;
@@ -464,6 +479,7 @@
 
   <!-- ── CONTACTS ── -->
   <div class="page active" id="page-contacts">
+    <button class="btn" onclick="showPage('discovered')" style="margin-bottom:12px">Добавить контакт</button>
     <div class="row" style="margin-bottom:10px;gap:8px">
       <input type="text" id="contacts-search" placeholder="🔍 Поиск контакта..."
         oninput="renderContacts()" style="flex:1">
@@ -474,6 +490,15 @@
       </select>
     </div>
     <div id="contacts-list"><div class="spinner">Загрузка...</div></div>
+  </div>
+
+  <div class="page" id="page-discovered">
+    <div class="section-title">
+      <button class="back-btn" onclick="showPage('contacts')">← Назад</button>
+      <span>Обнаруженные чаты</span>
+    </div>
+    <p class="activity-lede" style="margin-bottom:12px">Выберите чат и подтвердите добавление. После этого бот сможет сохранять переписку и готовить черновики по настройкам контакта.</p>
+    <div id="discovered-list" aria-live="polite"></div>
   </div>
 
   <!-- ── SUGGESTIONS (inbox) ── -->
@@ -523,11 +548,17 @@
       <span id="detail-name">Контакт</span>
     </div>
 
+    <div class="card" id="contact-access" hidden>
+      <div class="contact-meta" id="contact-source"></div>
+      <button class="btn btn-sm btn-secondary" style="margin-top:10px"
+        onclick="changeApproval(currentUserId, false, this)">Удалить из контактов</button>
+    </div>
     <div class="subnav" id="detail-subnav">
       <button class="subnav-btn active" data-dtab="persona" onclick="showDetailTab('persona')">Персона</button>
       <button class="subnav-btn" data-dtab="facts" onclick="showDetailTab('facts')">Факты</button>
       <button class="subnav-btn" data-dtab="examples" onclick="showDetailTab('examples')">Эталоны</button>
       <button class="subnav-btn" data-dtab="history" onclick="showDetailTab('history')">История</button>
+      <button class="subnav-btn" data-dtab="gifts" onclick="showDetailTab('gifts')">Подарки</button>
     </div>
 
     <div class="subtab" id="dtab-persona">
@@ -725,7 +756,24 @@
         <div id="detail-messages"><span class="empty">Открой вкладку, чтобы загрузить историю</span></div>
       </div>
     </div>
+    <button class="btn btn-secondary" onclick="clearContactHistory(currentUserId, this)">Очистить историю</button>
     </div><!-- /dtab-history -->
+
+    <div class="subtab" id="dtab-gifts" style="display:none">
+    <div class="card">
+      <div class="card-title">🎁 Идеи подарков</div>
+      <div style="font-size:11px;color:var(--hint);margin-bottom:8px">
+        Анализ сохранённой переписки по нажатию. Каждая идея опирается на реальные цитаты из чата —
+        проверьте их перед покупкой. Ничего не отправляется контакту и не меняет переписку.
+      </div>
+      <div style="display:flex;flex-wrap:wrap;gap:6px">
+        <button class="btn btn-sm" id="gift-run-btn" onclick="runGiftAnalysis(this)">Проанализировать переписку</button>
+        <button class="btn btn-sm btn-secondary" id="gift-clear-btn" onclick="clearGiftAnalysis(this)" style="display:none">Удалить анализ</button>
+      </div>
+      <div id="gift-status" class="persona-source" style="margin-top:8px"></div>
+    </div>
+    <div id="gift-result"></div>
+    </div><!-- /dtab-gifts -->
   </div>
 
   <div class="page" id="page-candidates">
@@ -966,7 +1014,7 @@ async function api(method, path, body) {
     const txt = await r.text();
     let detail = txt;
     try { const j = JSON.parse(txt); if (j && j.detail) detail = j.detail; } catch (_) {}
-    throw new Error(`${r.status}: ${detail}`);
+    throw Object.assign(new Error(`${r.status}: ${detail}`), { status: r.status });
   }
   return r.json();
 }
@@ -1016,6 +1064,11 @@ let historyState = {
   loading: false,
   initialized: false,
 };
+let giftState = {
+  userId: null,
+  loaded: false,
+  timer: null,
+};
 
 // ── Nav ──────────────────────────────────────────────────────────────────────
 
@@ -1029,6 +1082,10 @@ function showPage(name) {
   hideBackButton();  // top-level pages don't need the native back button
 
   if (name === 'contacts')    loadContacts();
+  if (name === 'discovered') {
+    showBackButton(() => showPage('contacts'));
+    loadDiscovered();
+  }
   if (name === 'suggestions') loadSuggestions();
   if (name === 'activity')    loadActivity();
   if (name === 'tasks')       loadTasksPage();
@@ -1057,6 +1114,104 @@ const REPLY_MODE_BADGE = {
   auto:    ['🤖', 'авто'],
   off:     ['🔇', 'выкл'],
 };
+
+function contactSource(chat) {
+  const sources = { direct: 'Личный чат', start: 'Команда /start', business: 'Telegram Business' };
+  const source = sources[chat.source] || 'Источник неизвестен';
+  const date = chat.discovered_at ? new Date(chat.discovered_at).toLocaleString('ru', {
+    day:'2-digit', month:'2-digit', year:'numeric', hour:'2-digit', minute:'2-digit',
+  }) : '';
+  return [source, date].filter(Boolean).join(' · ');
+}
+
+async function loadDiscovered() {
+  const el = document.getElementById('discovered-list');
+  el.innerHTML = '<div class="spinner">Загрузка...</div>';
+  try {
+    const chats = await get('/admin/discovered-chats');
+    el.innerHTML = chats.map(chat => `
+      <div class="card">
+        <div class="contact-name">${escHtml(chat.display_name || 'Без имени')}</div>
+        <div class="contact-meta" style="margin:4px 0 10px">ID ${chat.user_id} · ${escHtml(contactSource(chat))}</div>
+        <div class="row">
+          <button class="btn btn-sm" onclick="changeApproval(${chat.user_id}, true, this)">Добавить</button>
+          <button class="btn btn-sm btn-secondary" onclick="reviewHistory(${chat.user_id}, this)">История</button>
+        </div>
+        <div class="saved-history" hidden></div>
+      </div>`).join('') || '<div class="empty">Новых чатов пока нет</div>';
+  } catch(e) {
+    el.textContent = 'Не удалось загрузить чаты. ' + e.message;
+  }
+}
+
+async function reviewHistory(id, button) {
+  const el = button.closest('.card').querySelector('.saved-history');
+  el.hidden = !el.hidden;
+  if (el.hidden) return;
+  el.textContent = 'Загрузка...';
+  try {
+    const page = await get('/admin/users/' + id + '/messages?limit=10');
+    el.innerHTML = page.total ? `
+      <div class="activity-lede">Последние сообщения · всего ${page.total}</div>
+      ${page.messages.map(m => `<div class="history-message">
+        <div class="history-meta">${historyAuthorLabel(m)} · ${new Date(m.created_at).toLocaleString('ru')}</div>
+        <div class="history-content">${escHtml(m.content)}</div>
+      </div>`).join('')}
+      <button class="btn btn-sm btn-secondary" onclick="clearContactHistory(${id}, this)">Очистить историю</button>
+    ` : 'Сохранённых сообщений нет';
+  } catch(e) {
+    el.textContent = 'Не удалось открыть историю. ' + e.message;
+  }
+}
+
+function confirmContact(text) {
+  if (initData && tg.showConfirm && tg.isVersionAtLeast?.('6.2')) {
+    return new Promise(resolve => tg.showConfirm(text, resolve));
+  }
+  return Promise.resolve(window.confirm(text));
+}
+
+async function changeApproval(id, approve, button) {
+  const name = approve ? button.closest('.card').querySelector('.contact-name').textContent
+                       : document.getElementById('detail-name').textContent;
+  const question = approve
+    ? `Добавить «${name}» (ID ${id})? Разрешить обработку переписки, обучение и черновики по настройкам контакта?`
+    : `Удалить «${name}» (ID ${id}) из контактов? Обработка и обучение остановятся. История сохранится в обнаруженных чатах.`;
+  if (!await confirmContact(question)) return;
+  button.disabled = true;
+  try {
+    await api(approve ? 'PUT' : 'DELETE', '/admin/users/' + id + '/approval');
+    contactsCache = [];
+    currentUserId = null;
+    resetHistoryState(null);
+    document.getElementById('contacts-search').value = '';
+    showPage('contacts');
+    toast(approve ? 'Контакт добавлен' : 'Контакт удалён');
+  } catch(e) {
+    toast(e.message, false);
+  } finally {
+    button.disabled = false;
+  }
+}
+
+async function clearContactHistory(id, button) {
+  if (!await confirmContact(`Очистить историю чата ID ${id}? Сообщения, сводка и поисковый индекс будут удалены безвозвратно. Факты, стиль, примеры и записи о черновиках сохранятся.`)) return;
+  button.disabled = true;
+  try {
+    await del('/admin/users/' + id + '/messages');
+    const saved = button.closest('.saved-history');
+    if (saved) saved.textContent = 'Сохранённых сообщений нет';
+    else if (currentUserId === id) {
+      resetHistoryState(id);
+      await loadHistoryPage({reset: true});
+    }
+    toast('История очищена');
+  } catch(e) {
+    toast(e.message, false);
+  } finally {
+    button.disabled = false;
+  }
+}
 
 async function loadContacts() {
   const el = document.getElementById('contacts-list');
@@ -1105,7 +1260,7 @@ function renderContacts() {
     if (u.llm_status === 'failed') chips.push('<span class="chip" style="color:#ef5350">⚠ Ошибка LLM</span>');
     if (u.examples_count) chips.push(`<span class="chip">🎯 ${u.examples_count}</span>`);
     return `<div class="contact-item" onclick="openContact(${u.user_id})">
-      <div class="avatar">${initials}</div>
+      <div class="avatar">${escHtml(initials)}</div>
       <div class="contact-info">
         <div class="contact-name">${escHtml(u.display_name || 'ID ' + u.user_id)}</div>
         <div class="contact-meta">Был(а): ${seen} · ${u.language.toUpperCase()}</div>
@@ -1117,7 +1272,7 @@ function renderContacts() {
 }
 
 function showDetailTab(name) {
-  ['persona','facts','examples','history'].forEach(t => {
+  ['persona','facts','examples','history','gifts'].forEach(t => {
     document.getElementById('dtab-' + t).style.display = t === name ? '' : 'none';
   });
   document.querySelectorAll('#detail-subnav .subnav-btn').forEach(b => {
@@ -1125,6 +1280,9 @@ function showDetailTab(name) {
   });
   if (name === 'history' && currentUserId && !historyState.initialized) {
     loadHistoryPage({ reset: true });
+  }
+  if (name === 'gifts' && currentUserId && !giftState.loaded) {
+    loadGiftAnalysis();
   }
 }
 
@@ -1145,8 +1303,10 @@ function hideBackButton() {
 }
 
 async function openContact(userId) {
+  document.getElementById('contact-access').hidden = true;
   currentUserId = userId;
   resetHistoryState(userId);
+  resetGiftState(userId);
   topicTags = [];
   boundaryTags = [];
   selectedPreset = null;
@@ -1177,6 +1337,9 @@ async function openContact(userId) {
     const [u, riskCanary] = await Promise.all([
       get('/admin/users/' + userId), get('/admin/risk-routing/contacts/' + userId),
     ]);
+    if (userId !== currentUserId) return;
+    document.getElementById('contact-source').textContent = 'ID ' + u.user_id + ' · ' + contactSource(u);
+    document.getElementById('contact-access').hidden = false;
     document.getElementById('detail-name').textContent = u.display_name || 'ID ' + u.user_id;
 
     // persona fields
@@ -1219,7 +1382,10 @@ async function openContact(userId) {
 
     switchPersonaTab(p.raw_prompt ? 'raw' : 'preset');
   } catch(e) {
-    tg.showAlert('Ошибка загрузки контакта: ' + e.message);
+    if (currentUserId === userId) {
+      showPage('contacts');
+      toast('Ошибка загрузки контакта: ' + e.message, false);
+    }
   }
 }
 
@@ -1239,6 +1405,160 @@ function resetHistoryState(userId) {
   if (messagesEl) messagesEl.innerHTML = '<span class="empty">Открой вкладку, чтобы загрузить историю</span>';
   if (countEl) countEl.textContent = '';
   if (loadBtn) loadBtn.style.display = 'none';
+}
+
+const GIFT_CONFIDENCE = {
+  high: 'высокая уверенность',
+  medium: 'средняя уверенность',
+  low: 'низкая уверенность',
+};
+
+function resetGiftState(userId) {
+  if (giftState.timer) clearTimeout(giftState.timer);
+  giftState = { userId, loaded: false, timer: null };
+  const status = document.getElementById('gift-status');
+  if (status) status.textContent = '';
+  const result = document.getElementById('gift-result');
+  if (result) result.innerHTML = '';
+  const runBtn = document.getElementById('gift-run-btn');
+  if (runBtn) { runBtn.disabled = false; runBtn.textContent = 'Проанализировать переписку'; }
+  const clearBtn = document.getElementById('gift-clear-btn');
+  if (clearBtn) clearBtn.style.display = 'none';
+}
+
+async function loadGiftAnalysis() {
+  if (!currentUserId) return;
+  const userId = currentUserId;
+  giftState.loaded = true;
+  const status = document.getElementById('gift-status');
+  if (status) status.textContent = 'Загрузка…';
+  try {
+    const data = await get('/admin/users/' + userId + '/gift-ideas');
+    if (giftState.userId !== userId) return;
+    renderGiftAnalysis(data);
+  } catch(e) {
+    if (giftState.userId !== userId) return;
+    giftState.loaded = false;
+    if (status) status.textContent = 'Ошибка: ' + e.message;
+  }
+}
+
+function giftStatusHtml(data) {
+  if (data.status === 'queued') return '⏳ Анализ в очереди…';
+  if (data.status === 'running') return '✨ Анализирую переписку…';
+  if (data.status === 'failed') return '⚠ ' + escHtml(data.error || 'Не удалось выполнить анализ');
+  if (data.status === 'ready') {
+    const when = data.updated_at ? new Date(data.updated_at).toLocaleString('ru') : '';
+    const stale = data.stale ? ' · есть новые сообщения, обновите анализ' : '';
+    return escHtml(`Готово: ${data.message_count || 0} сообщений · ${when}${stale}`);
+  }
+  if (data.status === 'disabled') return 'Помощник по подаркам не настроен.';
+  return 'Анализ ещё не запускался. Он использует сохранённую переписку и ничего не отправляет.';
+}
+
+function giftEvidenceHtml(evidence) {
+  return (evidence || []).map(e => {
+    const who = e.author === 'owner' ? 'вы' : 'собеседник';
+    return `<div class="gift-quote">«${escHtml(e.quote)}»<div>${escHtml(who)}, ${escHtml(e.created_at || '')}</div></div>`;
+  }).join('');
+}
+
+function giftListCard(title, items) {
+  if (!items || !items.length) return '';
+  return `<div class="card"><div class="card-title">${title}</div>` +
+    items.map(item => `<div style="font-size:13px;margin-top:4px">• ${escHtml(item)}</div>`).join('') +
+    '</div>';
+}
+
+function renderGiftResult(result) {
+  const parts = [];
+  if (result.summary) {
+    parts.push(`<div class="card"><div class="card-title">Кратко</div>
+      <div style="font-size:13px">${escHtml(result.summary)}</div></div>`);
+  }
+  if ((result.wishes || []).length) {
+    parts.push(`<div class="card"><div class="card-title">Прямые пожелания</div>` +
+      result.wishes.map(w => `<div class="gift-idea"><div style="font-size:13px">${escHtml(w.text)}</div>${giftEvidenceHtml(w.evidence)}</div>`).join('') +
+      '</div>');
+  }
+  if ((result.ideas || []).length) {
+    parts.push(`<div class="card"><div class="card-title">Идеи подарков</div>` +
+      result.ideas.map(idea => `<div class="gift-idea">
+        <div style="font-weight:600">${escHtml(idea.title)}</div>
+        <span class="chip" style="display:inline-block;margin-top:4px">${escHtml(GIFT_CONFIDENCE[idea.confidence] || idea.confidence || '')}</span>
+        ${idea.why ? `<div style="font-size:13px;margin-top:6px">${escHtml(idea.why)}</div>` : ''}
+        ${idea.price_range ? `<div class="persona-source">Цена: ${escHtml(idea.price_range)}</div>` : ''}
+        ${idea.risk ? `<div class="persona-source">Риск: ${escHtml(idea.risk)}</div>` : ''}
+        ${giftEvidenceHtml(idea.evidence)}
+      </div>`).join('') + '</div>');
+  }
+  parts.push(giftListCard('Ограничения', result.constraints));
+  parts.push(giftListCard('Интересы', result.interests));
+  parts.push(giftListCard('Чего не хватает', result.missing));
+  if (!parts.length) {
+    return '<div class="card"><span class="empty">Модель не нашла достаточно сигналов.</span></div>';
+  }
+  return parts.join('');
+}
+
+function renderGiftAnalysis(data) {
+  const status = document.getElementById('gift-status');
+  const runBtn = document.getElementById('gift-run-btn');
+  const clearBtn = document.getElementById('gift-clear-btn');
+  const active = data.status === 'queued' || data.status === 'running';
+  if (runBtn) {
+    runBtn.disabled = active || data.status === 'disabled';
+    runBtn.textContent = data.status === 'ready' ? 'Обновить анализ'
+      : data.status === 'failed' ? 'Повторить'
+      : 'Проанализировать переписку';
+  }
+  if (clearBtn) {
+    clearBtn.style.display = (data.status === 'none' || data.status === 'disabled') ? 'none' : '';
+  }
+  if (status) status.innerHTML = giftStatusHtml(data);
+  const resultEl = document.getElementById('gift-result');
+  if (resultEl) {
+    resultEl.innerHTML = (data.status === 'ready' && data.result) ? renderGiftResult(data.result) : '';
+  }
+  if (active) scheduleGiftPoll();
+}
+
+function scheduleGiftPoll() {
+  if (giftState.timer) clearTimeout(giftState.timer);
+  giftState.timer = setTimeout(() => {
+    const detailActive = document.getElementById('page-detail')?.classList.contains('active');
+    if (detailActive && giftState.userId && giftState.userId === currentUserId) loadGiftAnalysis();
+  }, 2500);
+}
+
+async function runGiftAnalysis(button) {
+  if (!currentUserId) return;
+  hapticTap();
+  if (button) { button.disabled = true; button.textContent = 'Запускаю…'; }
+  try {
+    const data = await post('/admin/users/' + currentUserId + '/gift-ideas');
+    renderGiftAnalysis(data);
+    toast('Анализ запущен');
+  } catch(e) {
+    toast('Не удалось: ' + e.message, false);
+    if (button) button.disabled = false;
+    loadGiftAnalysis();
+  }
+}
+
+async function clearGiftAnalysis(button) {
+  if (!currentUserId) return;
+  if (!(await confirmContact('Удалить сохранённый анализ подарков?'))) return;
+  if (button) button.disabled = true;
+  try {
+    await del('/admin/users/' + currentUserId + '/gift-ideas');
+    giftState.loaded = true;
+    renderGiftAnalysis({ status: 'none', result: null, message_count: 0, stale: false });
+    toast('Анализ удалён');
+  } catch(e) {
+    toast('Не удалось: ' + e.message, false);
+    if (button) button.disabled = false;
+  }
 }
 
 function historyAuthorLabel(message) {
@@ -1284,6 +1604,7 @@ function renderHistoryMessages() {
 async function loadHistoryPage({ reset = false } = {}) {
   if (!currentUserId || historyState.loading) return;
   if (!reset && !historyState.hasMore) return;
+  const requestedHistory = historyState;
 
   const scrollEl = document.getElementById('history-scroll');
   const previousHeight = scrollEl ? scrollEl.scrollHeight : 0;
@@ -1299,10 +1620,7 @@ async function loadHistoryPage({ reset = false } = {}) {
     if (before) qs.set('before_id', String(before));
     const payload = await get(`/admin/users/${currentUserId}/messages?${qs.toString()}`);
 
-    if (historyState.userId !== currentUserId) {
-      historyState.loading = false;
-      return;
-    }
+    if (historyState !== requestedHistory) return;
 
     const page = payload.messages || [];
     historyState.total = payload.total || 0;
@@ -1320,9 +1638,10 @@ async function loadHistoryPage({ reset = false } = {}) {
       }
     }
   } catch(e) {
+    if (historyState !== requestedHistory) return;
     historyState.loading = false;
     const messagesEl = document.getElementById('detail-messages');
-    if (messagesEl) messagesEl.innerHTML = `<div class="error">Ошибка: ${e.message}</div>`;
+    if (messagesEl) messagesEl.innerHTML = `<div class="error">Ошибка: ${escHtml(e.message)}</div>`;
     const loadBtn = document.getElementById('history-load-older');
     if (loadBtn) {
       loadBtn.textContent = 'Загрузить раньше';
@@ -1846,6 +2165,15 @@ async function loadSuggestions({ silent = false } = {}) {
   }
 }
 
+function suggestionError(error) {
+  if ([403, 404, 409].includes(error.status)) {
+    toast('Подсказка уже неактуальна. Обновляем список.', false);
+    loadSuggestions();
+  } else {
+    toast('Не удалось выполнить действие. Попробуйте ещё раз.', false);
+  }
+}
+
 async function copySuggestion(id) {
   if (await copySuggestionText(id)) toast('Скопировано');
 }
@@ -1862,8 +2190,9 @@ async function copySuggestionText(id) {
     }
     await post(`/admin/suggestions/${id}/copy`);
     return true;
-  } catch (_) {
-    tg.showAlert?.('Не удалось скопировать');
+  } catch (e) {
+    if (e.status) suggestionError(e);
+    else toast('Не удалось скопировать', false);
     return false;
   }
 }
@@ -1875,7 +2204,7 @@ async function acceptSuggestion(id, copied = false) {
   try {
     const res = await post(`/admin/suggestions/${id}/accept`, { reply_text, reason });
     removeSuggestionCard(id, res.pending); toast(copied ? 'Скопировано и принято' : 'Принято');
-  } catch(e) { tg.showAlert?.('Ошибка: ' + e.message); }
+  } catch(e) { suggestionError(e); }
 }
 
 async function acceptAndCopySuggestion(id) {
@@ -1894,7 +2223,7 @@ async function saveSuggestion(id, kind = 'positive') {
     removeSuggestionCard(id, res.pending);
     toast(kind === 'negative' ? 'Добавлен антипример' : 'Сохранено в эталоны');
   } catch(e) {
-    tg.showAlert?.('Ошибка: ' + e.message);
+    suggestionError(e);
   }
 }
 
@@ -1904,7 +2233,7 @@ async function dismissSuggestion(id) {
     const res = await post(`/admin/suggestions/${id}/dismiss`, { reason });
     removeSuggestionCard(id, res.pending);
   } catch(e) {
-    tg.showAlert?.('Ошибка: ' + e.message);
+    suggestionError(e);
   }
 }
 
@@ -1991,7 +2320,7 @@ function renderActivityRecent(items) {
 function renderOwnerReplyPairs(items) {
   const card = document.getElementById('activity-pairs-card');
   const el = document.getElementById('activity-pairs');
-  if (!items.length) { card.style.display = 'none'; return; }
+  if (!items.length) { el.replaceChildren(); card.style.display = 'none'; return; }
   card.style.display = '';
   el.innerHTML = items.map(pair => {
     const pending = pair.status === 'pending';
@@ -2037,7 +2366,12 @@ async function resolveLearningProposal(id, action) {
   } catch (e) { tg.showAlert?.('Ошибка: ' + e.message); }
 }
 
+const pendingPairActions = new Set();
 async function resolveOwnerReplyPair(id, action) {
+  if (pendingPairActions.has(id)) return;
+  pendingPairActions.add(id);
+  const row = document.getElementById(`pair-${id}`);
+  row?.querySelectorAll('button').forEach(button => button.disabled = true);
   try {
     const payload = action === 'confirm' ? {} : {
       reason: action === 'retract' ? 'owner_retracted_pair' : 'owner_rejected_pair',
@@ -2050,13 +2384,24 @@ async function resolveOwnerReplyPair(id, action) {
       retract: 'Пара убрана из обучения',
     };
     toast(messages[action]);
-    loadActivity();
+    await loadActivity();
   } catch (e) {
-    tg.showAlert?.('Ошибка: ' + e.message);
+    if ([403, 404, 409].includes(e.status)) {
+      document.getElementById(`pair-${id}`)?.remove();
+      toast('Пара уже изменилась или недоступна. Обновляем список.', false);
+      await loadActivity();
+    } else {
+      toast('Не удалось сохранить решение. Попробуйте ещё раз.', false);
+    }
+  } finally {
+    pendingPairActions.delete(id);
+    row?.querySelectorAll('button').forEach(button => button.disabled = false);
   }
 }
 
+let activityRequest = 0;
 async function loadActivity() {
+  const request = ++activityRequest;
   const liveEl = document.getElementById('activity-live');
   const recentEl = document.getElementById('activity-recent');
   if (!liveEl || !recentEl) return;
@@ -2064,12 +2409,14 @@ async function loadActivity() {
     const [activity, pairs, proposals, decisions] = await Promise.all([
       get('/admin/activity'), get('/admin/owner-reply-pairs'), get('/admin/learning-proposals'), get('/admin/reply-decisions'),
     ]);
+    if (request !== activityRequest) return;
     renderActivityLive(activity.live || []);
     renderActivityRecent(activity.recent || []);
     renderOwnerReplyPairs(pairs || []);
     renderLearningProposals(proposals || []);
     renderReplyDecisions(decisions || []);
   } catch (e) {
+    if (request !== activityRequest) return;
     liveEl.innerHTML = `<div class="error">Не удалось загрузить статус: ${escHtml(e.message)}</div>`;
     recentEl.innerHTML = '';
   }

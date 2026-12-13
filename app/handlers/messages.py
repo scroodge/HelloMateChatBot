@@ -13,6 +13,7 @@ from app.handlers.incoming import handle_incoming_text
 from app.handlers.memory import handle_explicit_remember, schedule_auto_capture
 from app.handlers.tasks import consume_pending_input, handle_free_form_task, handle_trigger_text
 from app.services.assistant_service import AssistantService
+from app.services.contact_access import ContactAccess
 from app.services.settings_service import SettingsService
 
 logger = logging.getLogger(__name__)
@@ -29,6 +30,12 @@ async def private_text_message(update: Update, context: ContextTypes.DEFAULT_TYP
         return
 
     user_id = update.effective_user.id
+    grant = None
+    access = context.bot_data.get("contact_access")
+    if isinstance(access, ContactAccess) and user_id not in access.owners:
+        grant = access.discover(user_id, update.effective_user.full_name, "direct")
+        if grant is None:
+            return
     message_text = update.effective_message.text or ""
 
     # A pending task question ("when?", "what?", "edit") takes the owner's next message before
@@ -82,6 +89,7 @@ async def private_text_message(update: Update, context: ContextTypes.DEFAULT_TYP
         await update.effective_message.reply_text(text)
 
     await handle_incoming_text(
+        grant=grant,
         contact_user_id=user_id,
         message_text=message_text,
         context=context,

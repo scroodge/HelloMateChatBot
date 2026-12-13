@@ -23,6 +23,17 @@ from sqlalchemy import (
 
 metadata = MetaData()
 
+contact_access = Table(
+    "contact_access",
+    metadata,
+    Column("user_id", BigInteger, primary_key=True, autoincrement=False),
+    Column("display_name", Text),
+    Column("source", Text),
+    Column("discovered_at", Text),
+    Column("approval_id", Text),
+    Column("approved_by", BigInteger),
+)
+
 user_greetings = Table(
     "user_greetings",
     metadata,
@@ -346,6 +357,19 @@ model_decision_reports = Table(
     Column("report", Text, nullable=False),
     Column("created_at", Text, nullable=False),
     Index("idx_model_decision_reports_created", "created_at"),
+)
+
+gift_analyses = Table(
+    "gift_analyses",
+    metadata,
+    Column("user_id", BigInteger, primary_key=True, autoincrement=False),
+    Column("status", Text, nullable=False, server_default="queued"),
+    Column("result", Text),
+    Column("message_count", Integer, nullable=False, server_default="0"),
+    Column("source_message_max_id", Integer, nullable=False, server_default="0"),
+    Column("error", Text),
+    Column("created_at", Text, nullable=False),
+    Column("updated_at", Text, nullable=False),
 )
 
 generation_runs = Table(

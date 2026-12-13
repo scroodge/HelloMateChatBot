@@ -12,6 +12,7 @@ from __future__ import annotations
 import asyncio
 import logging
 
+from app.services.contact_access import contact_write, work_is_current
 from app.services.llm import LLMService, complete_text
 from app.services.memory_service import MemoryService
 from app.services.settings_service import SettingsService
@@ -83,7 +84,8 @@ def _build_summary_messages(
             "a transcript, list isolated messages, or preserve disconnected fragments. "
             "Do not infer family ties, relationships, feelings, or intentions unless they "
             "were stated explicitly. Omit ambiguous details. Use no more than five short "
-            f"connected sentences, with no preamble or reader address, at most ~{max_chars} characters."
+            "connected sentences, with no preamble or reader address, at most "
+            f"~{max_chars} characters."
         )
         intro_prev = "Current summary:"
         intro_new = "New messages to fold into the summary (Contact / Me):"
@@ -149,7 +151,7 @@ class SummaryService:
     async def maybe_refresh(self, user_id: int) -> None:
         """Refresh the summary if enough messages have aged out of the window."""
 
-        if not self.enabled or user_id in self._in_progress:
+        if not work_is_current() or not self.enabled or user_id in self._in_progress:
             return
 
         total = self.memory_service.count_messages(user_id)
@@ -182,9 +184,12 @@ class SummaryService:
             ).strip()
             if not summary:
                 return
-            self.memory_service.set_summary(
-                user_id, _truncate_summary(summary, self.max_chars), covered_count=num_older
-            )
+            with contact_write() as allowed:
+                if not allowed:
+                    return
+                self.memory_service.set_summary(
+                    user_id, _truncate_summary(summary, self.max_chars), covered_count=num_older
+                )
             logger.info("Summary refreshed for contact %s (covered %d msgs)", user_id, num_older)
         except Exception:
             logger.exception("Failed to refresh summary for contact %s", user_id)
@@ -205,7 +210,10 @@ class SummaryService:
 
         self._in_progress.add(user_id)
         try:
-            self.memory_service.delete_summary(user_id)
+            with contact_write() as allowed:
+                if not allowed:
+                    return
+                self.memory_service.delete_summary(user_id)
             total = self.memory_service.count_messages(user_id)
             num_older = max(0, total - self.window_size)
             if num_older == 0:
@@ -215,6 +223,8 @@ class SummaryService:
             covered = 0
             summary: str | None = None
             while covered < num_older:
+                if not work_is_current():
+                    return None
                 batch_size = min(REBUILD_BATCH_SIZE, num_older - covered)
                 messages = self.memory_service.messages_slice(
                     user_id, offset=covered, limit=batch_size
@@ -236,7 +246,10 @@ class SummaryService:
                     raise RuntimeError("LLM returned an empty summary")
                 summary = _truncate_summary(rebuilt, self.max_chars)
                 covered += len(messages)
-                self.memory_service.set_summary(user_id, summary, covered_count=covered)
+                with contact_write() as allowed:
+                    if not allowed:
+                        return
+                    self.memory_service.set_summary(user_id, summary, covered_count=covered)
 
             logger.info("Summary rebuilt for contact %s (covered %d msgs)", user_id, covered)
             return summary

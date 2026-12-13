@@ -8,9 +8,10 @@ from telegram import Message, Update
 from telegram.ext import ContextTypes
 
 from app.handlers.incoming import handle_incoming_text
+from app.handlers.voice import handle_contact_voice
 from app.services.business_service import BusinessService
-from app.services.memory_service import MemoryService
-from app.services.reply_service import ReplyService
+from app.services.contact_access import ContactAccess
+from app.services.reply_debounce_service import ReplyDebounceService
 from app.services.settings_service import SettingsService
 
 logger = logging.getLogger(__name__)
@@ -106,17 +107,24 @@ async def business_message_handler(update: Update, context: ContextTypes.DEFAULT
         return
 
     contact_user_id = business_service.contact_user_id(message.chat.id)
+    sender_id = message.from_user.id if message.from_user is not None else None
+    sender_is_owner = business_service.is_owner_message(connection.owner_user_id, sender_id)
+    contact_display_name = (
+        message.chat.full_name
+        if sender_is_owner or message.from_user is None
+        else message.from_user.full_name
+    )
+    access = context.bot_data.get("contact_access")
+    if not isinstance(access, ContactAccess) or connection.owner_user_id not in access.owners:
+        return
+    grant = access.discover(contact_user_id, contact_display_name, "business")
+    if grant is None:
+        return
     business_service.save_chat(
         chat_id=message.chat.id,
         contact_user_id=contact_user_id,
         connection_id=connection_id,
     )
-
-    sender_id = message.from_user.id if message.from_user is not None else None
-    sender_is_owner = business_service.is_owner_message(connection.owner_user_id, sender_id)
-    contact_display_name = None
-    if not sender_is_owner and message.from_user is not None:
-        contact_display_name = message.from_user.full_name
 
     if message.text:
         if sender_is_owner:
@@ -126,6 +134,7 @@ async def business_message_handler(update: Update, context: ContextTypes.DEFAULT
                 await message.reply_text(text)
 
             await handle_incoming_text(
+                grant=grant,
                 contact_user_id=contact_user_id,
                 message_text=message.text,
                 context=context,
@@ -151,6 +160,7 @@ async def business_message_handler(update: Update, context: ContextTypes.DEFAULT
             await message.reply_text(text)
 
         await handle_incoming_text(
+            grant=grant,
             contact_user_id=contact_user_id,
             message_text=message.text,
             context=context,
@@ -162,52 +172,14 @@ async def business_message_handler(update: Update, context: ContextTypes.DEFAULT
         )
         return
 
-    if message.voice is not None and not sender_is_owner:
-        await _handle_business_voice(
-            message=message,
-            contact_user_id=contact_user_id,
-            owner_user_id=connection.owner_user_id,
-            context=context,
-        )
-
-
-async def _handle_business_voice(
-    message: Message,
-    contact_user_id: int,
-    owner_user_id: int,
-    context: ContextTypes.DEFAULT_TYPE,
-) -> None:
-    reply_service = context.bot_data.get("reply_service")
-    llm_provider = context.bot_data.get("llm_provider")
-    memory_service = context.bot_data.get("memory_service")
-    settings_service = context.bot_data.get("settings_service")
-    if not isinstance(reply_service, ReplyService) or message.voice is None:
-        return
-
-    reply_mode = "suggest"
-    if isinstance(settings_service, SettingsService):
-        reply_mode = settings_service.get_business_reply_mode(contact_user_id)
-
-    if reply_mode == "off":
-        return
-
-    try:
-        voice_file = await message.voice.get_file()
-        audio_bytes = bytes(await voice_file.download_as_bytearray())
-        transcription = await reply_service.transcribe_voice(llm_provider, audio_bytes)
-        if isinstance(memory_service, MemoryService):
-            memory_service.record_user_message(contact_user_id, transcription)
-
-        if reply_mode == "suggest":
-            draft = await reply_service.draft_reply(contact_user_id, transcription)
-            if draft:
-                # Store in the Suggest Inbox (Mini App) only — nothing sent to chat.
-                suggestions_service = context.bot_data.get("suggestions_service")
-                if suggestions_service is not None:
-                    suggestions_service.record(contact_user_id, f"🎤 {transcription}", draft)
-        else:
-            reply = await reply_service.generate_reply(contact_user_id, transcription)
-            if reply:
-                await message.reply_text(reply)
-    except Exception:
-        logger.exception("Failed to process business voice message for contact %s", contact_user_id)
+    if sender_is_owner:
+        # A non-text answer also closes the turn, without transcribing owner audio.
+        with grant.repository.lock:
+            if not grant.current():
+                return
+            context.bot_data["draft_service"].stop(contact_user_id)
+        debounce = context.bot_data.get("reply_debounce_service")
+        if isinstance(debounce, ReplyDebounceService):
+            await debounce.flush_now(contact_user_id)
+    elif message.voice is not None:
+        await handle_contact_voice(message, context, grant)

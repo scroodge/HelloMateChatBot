@@ -22,10 +22,12 @@ from app.database.repositories.feedback import FeedbackRepositoryImpl
 from app.services.assistant_scope import is_assistant_key
 from app.services.background_worker import BackgroundWorker
 from app.services.candidate_evaluation_service import CandidateEvaluationService
+from app.services.contact_access import ContactAccess, ContactGrant, work_is_current
 from app.services.contact_facts_service import ContactFactsService
 from app.services.examples_service import ContactExamplesService
 from app.services.fact_categories_service import FactCategoriesService
 from app.services.fine_tuning_gate_service import FineTuningGateService
+from app.services.gift_advisor_service import GiftAdvisorService, is_genuine_message
 from app.services.greeting_rules_service import GreetingRulesService
 from app.services.greeting_service import GreetingService
 from app.services.learning_proposals_service import LearningProposalsService
@@ -228,9 +230,11 @@ def create_admin_router(
     shadow_review_service: ShadowReviewService | None = None,
     model_decision_service: ModelDecisionService | None = None,
     fine_tuning_gate_service: FineTuningGateService | None = None,
+    gift_advisor_service: GiftAdvisorService | None = None,
     llm_model_settings: LlmModelSettings | None = None,
     llm_model_provider: object | None = None,
     *,
+    contacts: ContactAccess,
     mini_app_dev: bool = False,
     dev_user_id: int | None = None,
 ) -> APIRouter:
@@ -254,11 +258,54 @@ def create_admin_router(
             caller_id = dev_user_id
         else:
             raise HTTPException(status_code=401, detail="Invalid Telegram init data")
-        if admin_user_ids and caller_id not in admin_user_ids:
+        if caller_id not in admin_user_ids:
             raise HTTPException(status_code=403, detail="Admin access required")
         return caller_id
 
     AdminUser = Depends(_get_admin_user_id)
+
+    def require_contact(user_id: int) -> ContactGrant:
+        grant = contacts.grant(user_id)
+        if grant is None:
+            raise HTTPException(status_code=403, detail="Contact approval required")
+        return grant
+
+    def stop_pending(user_id: int) -> None:
+        task = memory_rebuild_tasks.pop(user_id, None)
+        if task is not None:
+            task.cancel()
+        memory_rebuild_status.pop(user_id, None)
+        if processing_status_service:
+            processing_status_service.cancel(user_id)
+
+    @router.get("/discovered-chats")
+    async def discovered_chats(caller_id: int = AdminUser) -> list[dict[str, Any]]:
+        return contacts.list_contacts(approved=False)
+
+    @router.put("/users/{user_id}/approval")
+    async def approve_contact(user_id: int, caller_id: int = AdminUser) -> dict[str, bool]:
+        if not contacts.decide(caller_id, user_id, approve=True):
+            raise HTTPException(status_code=404, detail="Discovered chat not found")
+        return {"approved": True}
+
+    @router.delete("/users/{user_id}/approval")
+    async def revoke_contact(user_id: int, caller_id: int = AdminUser) -> dict[str, bool]:
+        with contacts.repository.lock:
+            if not contacts.decide(caller_id, user_id, approve=False):
+                raise HTTPException(status_code=404, detail="Contact not found")
+            stop_pending(user_id)
+        return {"approved": False}
+
+    @router.delete("/users/{user_id}/messages")
+    async def clear_history(user_id: int, caller_id: int = AdminUser) -> dict[str, bool]:
+        with contacts.repository.lock:
+            if not contacts.clear_history(caller_id, user_id):
+                raise HTTPException(status_code=404, detail="Contact not found")
+            stop_pending(user_id)
+            if gift_advisor_service is not None:
+                # The analysis is derived from this history; clearing history clears it too.
+                gift_advisor_service.clear(user_id)
+        return {"cleared": True}
 
     # -----------------------------------------------------------------------
     # 7A: Contacts roster
@@ -314,6 +361,8 @@ def create_admin_router(
             return []
         result = []
         for pair in owner_reply_pairing_service.list_reviewable():
+            if contacts.grant(pair.user_id) is None:
+                continue
             suggestion = suggestions_service.get(pair.suggestion_id)
             if suggestion is None:
                 continue
@@ -333,12 +382,19 @@ def create_admin_router(
             )
         return result
 
-    @router.post("/owner-reply-pairs/{pair_id}/confirm")
-    async def confirm_owner_reply_pair(pair_id: int, caller_id: int = AdminUser) -> dict[str, bool]:
+    def require_review(pair_id: int) -> None:
         if owner_reply_pairing_service is None:
             raise HTTPException(status_code=503, detail="Owner learning is not enabled")
+        pair = owner_reply_pairing_service.get(pair_id)
+        if pair is None:
+            raise HTTPException(status_code=404, detail="Pair not found")
+        require_contact(pair.user_id)
+
+    @router.post("/owner-reply-pairs/{pair_id}/confirm")
+    async def confirm_owner_reply_pair(pair_id: int, caller_id: int = AdminUser) -> dict[str, bool]:
+        require_review(pair_id)
         if not owner_reply_pairing_service.confirm(pair_id):
-            raise HTTPException(status_code=404, detail="Pair is not pending")
+            raise HTTPException(status_code=409, detail="Pair or draft has changed")
         return {"confirmed": True}
 
     @router.post("/owner-reply-pairs/{pair_id}/reject")
@@ -347,10 +403,9 @@ def create_admin_router(
         request: OwnerReplyPairRejectRequest,
         caller_id: int = AdminUser,
     ) -> dict[str, bool]:
-        if owner_reply_pairing_service is None:
-            raise HTTPException(status_code=503, detail="Owner learning is not enabled")
+        require_review(pair_id)
         if not owner_reply_pairing_service.reject(pair_id, request.reason):
-            raise HTTPException(status_code=404, detail="Pair is not pending")
+            raise HTTPException(status_code=409, detail="Pair or draft has changed")
         return {"rejected": True}
 
     @router.post("/owner-reply-pairs/{pair_id}/retract")
@@ -359,10 +414,9 @@ def create_admin_router(
         request: OwnerReplyPairRejectRequest,
         caller_id: int = AdminUser,
     ) -> dict[str, bool]:
-        if owner_reply_pairing_service is None:
-            raise HTTPException(status_code=503, detail="Owner learning is not enabled")
+        require_review(pair_id)
         if not owner_reply_pairing_service.retract(pair_id, request.reason):
-            raise HTTPException(status_code=404, detail="Pair is not confirmed")
+            raise HTTPException(status_code=409, detail="Pair or draft has changed")
         return {"retracted": True}
 
     @router.get("/learning-proposals")
@@ -371,6 +425,8 @@ def create_admin_router(
             return []
         result = []
         for proposal in learning_proposals_service.list_reviewable():
+            if contacts.grant(proposal.user_id) is None:
+                continue
             profile = profile_service.get_profile(proposal.user_id)
             result.append(
                 {
@@ -468,6 +524,7 @@ def create_admin_router(
         if shadow_review_service is None:
             raise HTTPException(status_code=503, detail="Shadow reviews are not enabled")
         try:
+            require_contact(request.user_id)
             review = shadow_review_service.queue(
                 request.user_id, request.candidate_id, request.message_text
             )
@@ -546,6 +603,7 @@ def create_admin_router(
         if learning_proposals_service is None:
             raise HTTPException(status_code=503, detail="Learning proposals are not enabled")
         try:
+            require_contact(request.user_id)
             proposal = learning_proposals_service.propose(
                 request.user_id, request.kind, request.payload, request.evidence
             )
@@ -559,7 +617,12 @@ def create_admin_router(
     ) -> dict[str, bool]:
         if learning_proposals_service is None:
             raise HTTPException(status_code=503, detail="Learning proposals are not enabled")
-        if not await learning_proposals_service.approve(proposal_id):
+        proposal = learning_proposals_service.repository.get(proposal_id)
+        if proposal is None:
+            raise HTTPException(status_code=404, detail="Proposal not found")
+        with require_contact(proposal.user_id).bind():
+            approved = await learning_proposals_service.approve(proposal_id)
+        if not approved:
             raise HTTPException(status_code=404, detail="Proposal is not pending")
         return {"approved": True}
 
@@ -575,25 +638,24 @@ def create_admin_router(
 
     @router.get("/users")
     async def list_users(caller_id: int = AdminUser) -> list[dict[str, Any]]:
-        """Return all contacts the bot has interacted with.
-
-        Sourced from user_profiles (a row is created on the first message) so
-        contacts appear in the roster even before any setting is edited. Any
-        settings-only users (edited but never profiled) are unioned in too.
-        """
+        """Only explicit approvals can place a contact in the main list."""
         profiles = {p.user_id: p for p in profile_service.list_profiles()}
         settings_by_id = {s.user_id: s for s in settings_service.list_all_user_settings()}
-        user_ids = (set(profiles) | set(settings_by_id)) - admin_user_ids
-
         result = []
-        for user_id in user_ids:
+        for contact in contacts.list_contacts(approved=True):
+            user_id = contact["user_id"]
             profile = profiles.get(user_id)
             settings = settings_by_id.get(user_id) or settings_service.get_user_settings(user_id)
             _, persona_source = persona_service.resolve(user_id, language=settings.language)
+            status = processing_status_service.get(user_id) if processing_status_service else None
             result.append(
                 {
-                    "user_id": user_id,
-                    "display_name": profile.display_name if profile else None,
+                    **contact,
+                    "display_name": (
+                        profile.display_name
+                        if profile and profile.display_name
+                        else contact["display_name"]
+                    ),
                     "language": settings.language,
                     "greeting_enabled": settings.greeting_enabled,
                     "persona_source": persona_source,
@@ -605,20 +667,12 @@ def create_admin_router(
                         if examples_service is not None
                         else 0
                     ),
-                    "llm_status": (
-                        processing_status_service.get(user_id).status
-                        if processing_status_service and processing_status_service.get(user_id)
-                        else None
-                    ),
-                    "llm_status_updated_at": (
-                        processing_status_service.get(user_id).updated_at.isoformat()
-                        if processing_status_service and processing_status_service.get(user_id)
-                        else None
-                    ),
+                    "llm_status": status.status if status else None,
+                    "llm_status_updated_at": status.updated_at.isoformat() if status else None,
                 }
             )
         result.sort(
-            key=lambda r: (r["last_seen_at"] is None, r["last_seen_at"] or ""),
+            key=lambda r: (r["last_seen_at"] is not None, r["last_seen_at"] or ""),
             reverse=True,
         )
         return result
@@ -626,6 +680,12 @@ def create_admin_router(
     @router.get("/users/{user_id}")
     async def get_user(user_id: int, caller_id: int = AdminUser) -> dict[str, Any]:
         """Return full info for a single contact."""
+        contact = next(
+            (row for row in contacts.list_contacts(approved=True) if row["user_id"] == user_id),
+            None,
+        )
+        if contact is None:
+            raise HTTPException(status_code=404, detail="Contact not found")
         settings = settings_service.get_user_settings(user_id)
         profile = profile_service.get_profile(user_id)
         prompt, persona_source = persona_service.resolve(user_id, language=settings.language)
@@ -665,8 +725,12 @@ def create_admin_router(
         )
 
         return {
-            "user_id": user_id,
-            "display_name": profile.display_name if profile else None,
+            **contact,
+            "display_name": (
+                profile.display_name
+                if profile and profile.display_name
+                else contact["display_name"]
+            ),
             "timezone": profile_service.effective_timezone(user_id) if profile else None,
             "language": settings.language,
             "greeting_enabled": settings.greeting_enabled,
@@ -701,6 +765,79 @@ def create_admin_router(
             "examples": examples,
         }
 
+    def _gift_payload(user_id: int) -> dict[str, Any]:
+        """Serialize the cached analysis plus a stale flag for the Mini App."""
+
+        if gift_advisor_service is None:
+            return {
+                "status": "disabled",
+                "result": None,
+                "message_count": 0,
+                "source_message_max_id": 0,
+                "updated_at": None,
+                "error": None,
+                "stale": False,
+            }
+        row = gift_advisor_service.get(user_id)
+        if row is None:
+            return {
+                "status": "none",
+                "result": None,
+                "message_count": 0,
+                "source_message_max_id": 0,
+                "updated_at": None,
+                "error": None,
+                "stale": False,
+            }
+        latest = memory_service.repository.list_messages(user_id, limit=100)
+        current_max_id = max(
+            (int(m.id) for m in latest if m.id is not None and is_genuine_message(m)),
+            default=0,
+        )
+        return {
+            "status": row.status,
+            "result": row.result,
+            "message_count": row.message_count,
+            "source_message_max_id": row.source_message_max_id,
+            "updated_at": row.updated_at.isoformat(),
+            "error": row.error,
+            "stale": row.status == "ready" and current_max_id > row.source_message_max_id,
+        }
+
+    @router.get("/users/{user_id}/gift-ideas")
+    async def get_gift_ideas(user_id: int, caller_id: int = AdminUser) -> dict[str, Any]:
+        """Return the cached gift analysis for one approved contact."""
+
+        require_contact(user_id)
+        return _gift_payload(user_id)
+
+    @router.post("/users/{user_id}/gift-ideas")
+    async def start_gift_ideas(user_id: int, caller_id: int = AdminUser) -> dict[str, Any]:
+        """Queue an owner-triggered analysis of the saved conversation."""
+
+        if gift_advisor_service is None:
+            raise HTTPException(status_code=503, detail="Gift advisor is not configured")
+        grant = require_contact(user_id)
+        with grant.bind():
+            try:
+                gift_advisor_service.start(user_id)
+            except PermissionError as exc:
+                raise HTTPException(status_code=403, detail=str(exc)) from exc
+            except ValueError as exc:
+                raise HTTPException(status_code=400, detail=str(exc)) from exc
+        return _gift_payload(user_id)
+
+    @router.delete("/users/{user_id}/gift-ideas")
+    async def clear_gift_ideas(user_id: int, caller_id: int = AdminUser) -> dict[str, bool]:
+        """Delete the cached analysis; it is derived data and can be rebuilt."""
+
+        if gift_advisor_service is None:
+            raise HTTPException(status_code=503, detail="Gift advisor is not configured")
+        grant = require_contact(user_id)
+        with grant.bind():
+            gift_advisor_service.clear(user_id)
+        return {"cleared": True}
+
     @router.get("/users/{user_id}/messages")
     async def list_user_messages(
         user_id: int,
@@ -709,6 +846,7 @@ def create_admin_router(
         caller_id: int = AdminUser,
     ) -> dict[str, Any]:
         """Return a paginated conversation history page for one contact."""
+
         messages, has_more = memory_service.messages_before(
             user_id, before_id=before_id, limit=limit
         )
@@ -816,11 +954,15 @@ def create_admin_router(
                 detail="AI replies are not enabled (AI_REPLIES_ENABLED=false)",
             )
 
-        result = await reply_service.preview_reply(
-            request.user_id,
-            request.message,
-            system_prompt_override=request.system_prompt_override,
-        )
+        grant = require_contact(request.user_id)
+        with grant.bind():
+            result = await reply_service.preview_reply(
+                request.user_id,
+                request.message,
+                system_prompt_override=request.system_prompt_override,
+            )
+        if not grant.current():
+            raise HTTPException(status_code=409, detail="Contact approval changed")
         return result
 
     # -----------------------------------------------------------------------
@@ -955,7 +1097,10 @@ def create_admin_router(
         if facts_service is None:
             raise HTTPException(status_code=503, detail="Facts service not enabled")
         try:
-            outcome = await facts_service.set_fact(user_id, key, request.value.strip())
+            with require_contact(user_id).bind():
+                outcome = await facts_service.set_fact(user_id, key, request.value.strip())
+                if not work_is_current():
+                    raise HTTPException(status_code=409, detail="Contact approval changed")
         except ValueError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
         if outcome == "protected":
@@ -994,6 +1139,8 @@ def create_admin_router(
         assert summary_service is not None
         assert facts_service is not None
         try:
+            if not work_is_current():
+                return
             summary = None
             if part in {"summary", "all"}:
                 memory_rebuild_status[user_id] = {
@@ -1002,6 +1149,8 @@ def create_admin_router(
                     "stage": "summary",
                 }
                 summary = await summary_service.rebuild(user_id)
+                if not work_is_current():
+                    return
             if part in {"facts", "all"}:
                 memory_rebuild_status[user_id] = {
                     "status": "running",
@@ -1009,6 +1158,8 @@ def create_admin_router(
                     "stage": "facts",
                 }
                 await facts_service.rebuild(user_id)
+                if not work_is_current():
+                    return
             memory_rebuild_status[user_id] = {
                 "status": "completed",
                 "part": part,
@@ -1019,6 +1170,8 @@ def create_admin_router(
                 ),
             }
         except Exception:
+            if not work_is_current():
+                return
             logger.exception("Failed to rebuild memory for contact %s", user_id)
             memory_rebuild_status[user_id] = {
                 "status": "failed",
@@ -1033,6 +1186,7 @@ def create_admin_router(
         caller_id: int = AdminUser,
     ) -> dict[str, Any]:
         """Start a partial or full rebuild while preserving messages and curated data."""
+        grant = require_contact(user_id)
         if summary_service is None or facts_service is None:
             raise HTTPException(status_code=503, detail="Memory rebuild is not available")
         if memory_service.count_messages(user_id) == 0:
@@ -1047,7 +1201,8 @@ def create_admin_router(
             "part": part,
             "stage": first_stage,
         }
-        task = asyncio.create_task(_run_memory_rebuild(user_id, part))
+        with grant.bind():
+            task = asyncio.create_task(_run_memory_rebuild(user_id, part))
         memory_rebuild_tasks[user_id] = task
         return {"status": "started", "part": part, "stage": first_stage}
 
@@ -1087,6 +1242,7 @@ def create_admin_router(
         if examples_service is None:
             raise HTTPException(status_code=503, detail="Examples service not enabled")
         try:
+            require_contact(user_id)
             examples_service.add_example(
                 user_id, request.contact_message, request.reply_text, request.kind
             )
@@ -1122,23 +1278,31 @@ def create_admin_router(
         if suggestions_service is None:
             return []
         profiles = {p.user_id: p for p in profile_service.list_profiles()}
+        # A draft can move from generating to ready on the Telegram thread. Take
+        # both snapshots together so a poll never sees both versions of one turn.
+        with contacts.repository.lock:
+            live = processing_status_service.list() if processing_status_service else []
+            pending = suggestions_service.list_pending()
         out = []
-        if processing_status_service is not None:
-            for status in processing_status_service.list():
-                profile = profiles.get(status.user_id)
-                out.append(
-                    {
-                        "id": None,
-                        "user_id": status.user_id,
-                        "display_name": profile.display_name if profile else None,
-                        "contact_message": status.message,
-                        "draft_text": None,
-                        "status": status.status,
-                        "error": status.error,
-                        "created_at": status.updated_at.isoformat(),
-                    }
-                )
-        for s in suggestions_service.list_pending():
+        for status in live:
+            if contacts.grant(status.user_id) is None:
+                continue
+            profile = profiles.get(status.user_id)
+            out.append(
+                {
+                    "id": None,
+                    "user_id": status.user_id,
+                    "display_name": profile.display_name if profile else None,
+                    "contact_message": status.message,
+                    "draft_text": None,
+                    "status": status.status,
+                    "error": status.error,
+                    "created_at": status.updated_at.isoformat(),
+                }
+            )
+        for s in pending:
+            if contacts.grant(s.user_id) is None:
+                continue
             suggestions_service.viewed(s.id)
             profile = profiles.get(s.user_id)
             out.append(
@@ -1155,6 +1319,18 @@ def create_admin_router(
             )
         return out
 
+    def pending_suggestion(suggestion_id: int):
+        if suggestions_service is None:
+            raise HTTPException(status_code=503, detail="Suggestions service not enabled")
+        suggestion = suggestions_service.get(suggestion_id)
+        if suggestion is None:
+            raise HTTPException(status_code=404, detail="Suggestion not found")
+        require_contact(suggestion.user_id)
+        pending = suggestions_service.single_pending(suggestion.user_id)
+        if pending is None or pending.id != suggestion_id:
+            raise HTTPException(status_code=409, detail="Draft is no longer pending")
+        return suggestion
+
     @router.post("/suggestions/{suggestion_id}/dismiss")
     async def dismiss_suggestion(
         suggestion_id: int,
@@ -1162,30 +1338,27 @@ def create_admin_router(
         caller_id: int = AdminUser,
     ) -> dict[str, Any]:
         """Mark a suggestion as dismissed (removes it from the inbox)."""
-        if suggestions_service is None:
-            raise HTTPException(status_code=503, detail="Suggestions service not enabled")
-        suggestions_service.dismiss(suggestion_id, reason=request.reason if request else None)
+        with contacts.repository.lock:
+            pending_suggestion(suggestion_id)
+            suggestions_service.dismiss(suggestion_id, reason=request.reason if request else None)
         return {"pending": suggestions_service.count_pending()}
 
     @router.post("/suggestions/{suggestion_id}/copy")
     async def copy_suggestion(suggestion_id: int, caller_id: int = AdminUser) -> dict[str, bool]:
-        if suggestions_service is None or suggestions_service.get(suggestion_id) is None:
-            raise HTTPException(status_code=404, detail="Suggestion not found")
-        suggestions_service.copied(suggestion_id)
+        with contacts.repository.lock:
+            pending_suggestion(suggestion_id)
+            suggestions_service.copied(suggestion_id)
         return {"recorded": True}
 
     @router.post("/suggestions/{suggestion_id}/accept")
     async def accept_suggestion(
         suggestion_id: int, request: SuggestionAcceptRequest, caller_id: int = AdminUser
     ) -> dict[str, Any]:
-        if suggestions_service is None:
-            raise HTTPException(status_code=503, detail="Suggestions service not enabled")
-        suggestion = suggestions_service.get(suggestion_id)
-        if suggestion is None:
-            raise HTTPException(status_code=404, detail="Suggestion not found")
-        suggestions_service.accept(
-            suggestion_id, request.reply_text or suggestion.draft_text, request.reason
-        )
+        with contacts.repository.lock:
+            suggestion = pending_suggestion(suggestion_id)
+            suggestions_service.accept(
+                suggestion_id, request.reply_text or suggestion.draft_text, request.reason
+            )
         return {"pending": suggestions_service.count_pending()}
 
     @router.post("/suggestions/{suggestion_id}/save")
@@ -1193,22 +1366,21 @@ def create_admin_router(
         suggestion_id: int, request: SuggestionSaveRequest, caller_id: int = AdminUser
     ) -> dict[str, Any]:
         """Save a suggestion (optionally edited) as a few-shot example, then resolve it."""
-        if suggestions_service is None or examples_service is None:
-            raise HTTPException(status_code=503, detail="Suggestions service not enabled")
-        suggestion = suggestions_service.get(suggestion_id)
-        if suggestion is None:
-            raise HTTPException(status_code=404, detail="Suggestion not found")
-        contact_message = request.contact_message or suggestion.contact_message
-        reply_text = request.reply_text or suggestion.draft_text
-        try:
-            examples_service.add_example(
-                suggestion.user_id, contact_message, reply_text, request.kind
+        with contacts.repository.lock:
+            suggestion = pending_suggestion(suggestion_id)
+            if examples_service is None:
+                raise HTTPException(status_code=503, detail="Examples service not enabled")
+            contact_message = request.contact_message or suggestion.contact_message
+            reply_text = request.reply_text or suggestion.draft_text
+            try:
+                examples_service.add_example(
+                    suggestion.user_id, contact_message, reply_text, request.kind
+                )
+            except ValueError as exc:
+                raise HTTPException(status_code=422, detail=str(exc)) from exc
+            suggestions_service.mark_saved(
+                suggestion_id, kind=request.kind, final_text=reply_text, reason=request.reason
             )
-        except ValueError as exc:
-            raise HTTPException(status_code=422, detail=str(exc)) from exc
-        suggestions_service.mark_saved(
-            suggestion_id, kind=request.kind, final_text=reply_text, reason=request.reason
-        )
         return {"pending": suggestions_service.count_pending()}
 
     @router.get("/analytics/feedback")

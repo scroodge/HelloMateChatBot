@@ -1,11 +1,4 @@
-"""Suggest inbox — persists drafted replies for owner review in the Mini App.
-
-In suggest mode the bot already DMs the owner a draft with a copy button; this
-service additionally stores the draft so the owner can review, edit, copy, save
-as a few-shot example, or dismiss it from the Mini App. Each new draft for a
-contact supersedes that contact's previous pending one (the conversation moved
-on), keeping the inbox to the latest pending suggestion per contact.
-"""
+"""Private drafts and explicit owner feedback in the Mini App."""
 
 from __future__ import annotations
 
@@ -48,8 +41,7 @@ class SuggestionsService:
         if not contact_message or not draft_text:
             return None
         try:
-            for suggestion_id in self.repository.supersede_pending(user_id):
-                self._event(suggestion_id, "superseded")
+            self.supersede_pending(user_id)
             suggestion = self.repository.add(
                 user_id, contact_message, draft_text, generation_trace_id
             )
@@ -61,8 +53,16 @@ class SuggestionsService:
             logger.exception("Failed to record suggestion for contact %s", user_id)
             return None
 
+    def supersede_pending(self, user_id: int) -> None:
+        """Close outdated drafts without treating them as rejected training examples."""
+        for suggestion_id in self.repository.supersede_pending(user_id):
+            self._event(suggestion_id, "superseded")
+
     def list_pending(self, limit: int = 100) -> list[Suggestion]:
         return self.repository.list_by_status("pending", limit=limit)
+
+    def single_pending(self, user_id: int) -> Suggestion | None:
+        return self.repository.single_pending(user_id)
 
     def get(self, suggestion_id: int) -> Suggestion | None:
         return self.repository.get(suggestion_id)
@@ -102,49 +102,20 @@ class SuggestionsService:
         self.repository.set_status(suggestion_id, "accepted")
         self._record_decision(suggestion, final_text, reason)
 
-    def mark_owner_reply(self, suggestion_id: int, final_text: str) -> None:
-        """Confirm an owner-reviewed pairing and retain its outcome for analytics."""
-        suggestion = self.get(suggestion_id)
-        if suggestion is None or suggestion.status != "pending":
-            return
-        self.repository.set_status(suggestion_id, "owner_replied")
-        self._record_decision(suggestion, final_text, None, event_type="owner_replied")
-
-    def retract_owner_reply(self, suggestion_id: int) -> bool:
-        """Remove a confirmed owner-reply signal after the owner corrects a pairing."""
-        suggestion = self.get(suggestion_id)
-        if suggestion is None or suggestion.status != "owner_replied":
-            return False
-        self.repository.set_status(suggestion_id, "pair_retracted")
-        if self.feedback_repository is not None:
-            self.feedback_repository.remove_owner_reply_learning(suggestion_id)
-        return True
-
     def _record_decision(
         self,
         suggestion: Suggestion,
         final_text: str,
         reason: str | None,
-        *,
-        event_type: str | None = None,
     ) -> None:
         final_text = final_text.strip()[:MAX_FIELD_CHARS]
         if not final_text:
             return
-        event_type = event_type or (
-            "accepted_as_is" if final_text == suggestion.draft_text else "accepted_edited"
-        )
+        event_type = "accepted_as_is" if final_text == suggestion.draft_text else "accepted_edited"
         self._event(suggestion.id, event_type, reason)
         if self.feedback_repository is not None:
-            created_at = suggestion.created_at
-            seconds = max(0, round((datetime.now(created_at.tzinfo) - created_at).total_seconds()))
             self.feedback_repository.save_outcome(
-                suggestion.id,
-                final_text,
-                _levenshtein(suggestion.draft_text, final_text),
-                _token_distance(suggestion.draft_text, final_text),
-                SequenceMatcher(None, suggestion.draft_text, final_text).ratio(),
-                seconds,
+                suggestion.id, **decision_outcome(suggestion, final_text)
             )
 
     def _event(self, suggestion_id: int | None, event_type: str, reason: str | None = None) -> None:
@@ -153,6 +124,19 @@ class SuggestionsService:
 
     def count_pending(self) -> int:
         return self.repository.count_by_status("pending")
+
+
+def decision_outcome(suggestion: Suggestion, final_text: str) -> dict:
+    """Compute the same metrics for inbox decisions and explicitly reviewed owner replies."""
+    final_text = final_text.strip()[:MAX_FIELD_CHARS]
+    created = suggestion.created_at
+    return {
+        "final_text": final_text,
+        "character_edit_distance": _levenshtein(suggestion.draft_text, final_text),
+        "token_edit_distance": _token_distance(suggestion.draft_text, final_text),
+        "semantic_similarity": SequenceMatcher(None, suggestion.draft_text, final_text).ratio(),
+        "decision_seconds": max(0, round((datetime.now(created.tzinfo) - created).total_seconds())),
+    }
 
 
 def _levenshtein(left: str, right: str) -> int:

@@ -13,11 +13,13 @@ from __future__ import annotations
 import asyncio
 import logging
 
+from app.services.contact_access import contact_write, work_is_current
 from app.services.llm import LLMService, complete_text
 from app.services.memory_service import MemoryService
 from app.services.settings_service import SettingsService
 
 logger = logging.getLogger(__name__)
+
 
 def _build_style_messages(
     existing_profile: str | None,
@@ -101,7 +103,7 @@ class StyleService:
     async def maybe_refresh(self, user_id: int) -> None:
         """Refresh the style profile if enough new owner replies have arrived."""
 
-        if not self.enabled or user_id in self._in_progress:
+        if not work_is_current() or not self.enabled or user_id in self._in_progress:
             return
         settings = self.settings_service.get_user_settings(user_id)
         if not settings.style_learning_enabled:
@@ -135,9 +137,12 @@ class StyleService:
             ).strip()
             if not profile:
                 return
-            self.memory_service.set_style_profile(
-                user_id, profile[: self.max_chars], covered_count=total_owner
-            )
+            with contact_write() as allowed:
+                if not allowed:
+                    return
+                self.memory_service.set_style_profile(
+                    user_id, profile[: self.max_chars], covered_count=total_owner
+                )
             logger.info(
                 "Style profile refreshed for contact %s (covered %d owner msgs)",
                 user_id,

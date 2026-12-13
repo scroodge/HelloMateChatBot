@@ -13,6 +13,7 @@ from app.services.greeting_schedule import GREETING_INTERVALS
 
 if TYPE_CHECKING:
     from app.services.conversation_starter_service import ConversationStarterService
+    from app.services.draft_service import DraftService
 
 
 PERSONA_PROMPT_MAX_LENGTH = 8000
@@ -34,10 +35,13 @@ class SettingsService:
         repository: SettingsRepository,
         default_language: str,
         default_greeting_hour: int,
+        *,
+        drafts: DraftService | None = None,
     ) -> None:
         self.repository = repository
         self.default_language = default_language
         self.default_greeting_hour = default_greeting_hour
+        self.drafts = drafts
 
     def get_user_settings(self, user_id: int) -> UserSettings:
         """Return stored settings or defaults for a user."""
@@ -64,7 +68,13 @@ class SettingsService:
             raise ValueError("greeting_weekday must be between 0 and 6")
         if not 1 <= settings.greeting_day <= 31:
             raise ValueError("greeting_day must be between 1 and 31")
-        return self.repository.upsert_user_settings(settings)
+        if self.drafts is None:
+            return self.repository.upsert_user_settings(settings)
+        with self.drafts.lock:
+            saved = self.repository.upsert_user_settings(settings)
+            if self.get_business_reply_mode(settings.user_id) == "off":
+                self.drafts.stop(settings.user_id)
+            return saved
 
     def get_language(self, user_id: int) -> str:
         """Return the effective language for a user."""
@@ -199,7 +209,15 @@ class SettingsService:
     def set_bot_setting(self, key: str, value: str) -> str:
         """Persist a global bot setting."""
 
-        return self.repository.set_bot_setting(key, value).value
+        if key != BUSINESS_REPLY_MODE_SETTING or self.drafts is None:
+            return self.repository.set_bot_setting(key, value).value
+        with self.drafts.lock:
+            saved = self.repository.set_bot_setting(key, value).value
+            if saved.strip() == "off":
+                for chat in self.drafts.contacts.list_contacts(approved=True):
+                    if self.get_business_reply_mode(chat["user_id"]) == "off":
+                        self.drafts.stop(chat["user_id"])
+            return saved
 
     def list_bot_settings(self) -> dict[str, str]:
         """Return all global bot settings."""

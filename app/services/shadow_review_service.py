@@ -6,6 +6,7 @@ import random
 from typing import Protocol
 
 from app.services.candidate_evaluation_service import CandidateEvaluationService
+from app.services.contact_access import ContactAccess, contact_write, work_is_current
 from app.services.reply_service import ReplyService
 
 
@@ -30,11 +31,13 @@ class ShadowReviewService:
         reply_service: ReplyService,
         candidate_service: CandidateEvaluationService,
         jobs: object,
+        contacts: ContactAccess,
     ) -> None:
         self._repository = repository
         self._reply_service = reply_service
         self._candidate_service = candidate_service
         self._jobs = jobs
+        self._contacts = contacts
 
     def queue(self, user_id: int, candidate_id: str, message_text: str) -> object:
         if not message_text.strip():
@@ -49,11 +52,20 @@ class ShadowReviewService:
         return review
 
     async def run(self, review_id: int) -> None:
-        review = self._repository.get(review_id)
-        if review is None:
-            return
+        with self._contacts.repository.lock:
+            review = self._repository.get(review_id)
+            if review is None or review.status != "queued":
+                return
+            grant = self._contacts.grant(review.user_id)
+        if grant is not None:
+            with grant.bind():
+                await self._compare(review)
+
+    async def _compare(self, review) -> None:
         try:
             baseline = await self._reply_service.preview_reply(review.user_id, review.message_text)
+            if not work_is_current():
+                return
             candidate = await self._candidate_service.generate_shadow(
                 review.candidate_id, baseline["assembled_messages"]
             )
@@ -61,17 +73,29 @@ class ShadowReviewService:
                 reply_a, reply_b, mapping = baseline["reply"], candidate.text, "a=baseline"
             else:
                 reply_a, reply_b, mapping = candidate.text, baseline["reply"], "b=baseline"
-            self._repository.complete(review.id, reply_a, reply_b, mapping)
+            with contact_write() as allowed:
+                if not allowed:
+                    return
+                self._repository.complete(review.id, reply_a, reply_b, mapping)
         except Exception as exc:
-            self._repository.fail(review.id, str(exc))
+            with contact_write() as allowed:
+                if not allowed:
+                    return
+                self._repository.fail(review.id, str(exc))
 
     def recent(self) -> list[dict[str, object]]:
         rows = self._repository.recent()
         return [
             {
-                "id": row.id, "user_id": row.user_id, "candidate_id": row.candidate_id,
-                "reply_a": row.reply_a, "reply_b": row.reply_b, "status": row.status,
-                "winner": row.winner, "error": row.error, "created_at": row.created_at.isoformat(),
+                "id": row.id,
+                "user_id": row.user_id,
+                "candidate_id": row.candidate_id,
+                "reply_a": row.reply_a,
+                "reply_b": row.reply_b,
+                "status": row.status,
+                "winner": row.winner,
+                "error": row.error,
+                "created_at": row.created_at.isoformat(),
             }
             for row in rows
         ]

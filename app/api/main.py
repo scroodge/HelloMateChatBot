@@ -20,10 +20,13 @@ from app.services.assistant_settings import AssistantSettings
 from app.services.assistant_task_service import AssistantTaskService
 from app.services.background_worker import BackgroundWorker
 from app.services.candidate_evaluation_service import CandidateEvaluationService
+from app.services.contact_access import ContactAccess
 from app.services.contact_facts_service import ContactFactsService
+from app.services.draft_service import DraftService
 from app.services.examples_service import ContactExamplesService
 from app.services.fact_categories_service import FactCategoriesService
 from app.services.fine_tuning_gate_service import FineTuningGateService
+from app.services.gift_advisor_service import GiftAdvisorService
 from app.services.greeting_rules_service import GreetingRulesService
 from app.services.greeting_service import GreetingService
 from app.services.learning_proposals_service import LearningProposalsService
@@ -49,13 +52,18 @@ WEB_DIR = Path(__file__).resolve().parent.parent / "web"
 def create_api_app(config: Config, database: Database, processing_status_service=None) -> FastAPI:
     """Create the FastAPI app bound to the shared database."""
 
+    contacts = ContactAccess(database.contacts, config.admin_user_ids)
     profile_service = ProfileService(database.profiles, config.timezone_name)
     mood_service = MoodService(database.moods)
     memory_service = MemoryService(database.memory, config.memory_window_size)
+    processing_status_service = processing_status_service or ProcessingStatusService()
+    suggestions_service = SuggestionsService(database.suggestions, database.feedback)
+    drafts = DraftService(contacts, processing_status_service, suggestions_service)
     settings_service = SettingsService(
         database.settings,
         config.default_language,
         config.greeting_hour,
+        drafts=drafts,
     )
     persona_service = PersonaService(
         settings_service=settings_service,
@@ -94,6 +102,7 @@ def create_api_app(config: Config, database: Database, processing_status_service
         assistant_memories_repository=database.assistant_memories,
         embedding_service=embedding_service,
         background_jobs=database.background_jobs,
+        contacts=contacts,
     )
     fact_categories_service = FactCategoriesService(database.fact_categories)
     facts_service = ContactFactsService(
@@ -129,13 +138,11 @@ def create_api_app(config: Config, database: Database, processing_status_service
     risk_routing_service = RiskRoutingService(
         settings_service, enabled=config.risk_routing_canary_enabled
     )
-    suggestions_service = SuggestionsService(database.suggestions, database.feedback)
     owner_reply_pairing_service = OwnerReplyPairingService(
         database.owner_reply_pairs,
         suggestions_service,
         memory_service,
     )
-    processing_status_service = processing_status_service or ProcessingStatusService()
     reply_service = ReplyService(
         llm_service=llm_service,
         memory_service=memory_service,
@@ -155,6 +162,7 @@ def create_api_app(config: Config, database: Database, processing_status_service
         reply_service,
         candidate_evaluation_service,
         database.background_jobs,
+        contacts=contacts,
     )
     model_decision_service = ModelDecisionService(
         database.model_decision_reports,
@@ -162,6 +170,13 @@ def create_api_app(config: Config, database: Database, processing_status_service
         database.shadow_reviews,
     )
     fine_tuning_gate_service = FineTuningGateService(settings_service)
+    gift_advisor_service = GiftAdvisorService(
+        repository=database.gift_analyses,
+        memory_service=memory_service,
+        llm_service=llm_service,
+        jobs=database.background_jobs,
+        contacts=contacts,
+    )
 
     dev_user_id = next(iter(config.admin_user_ids), None) if config.mini_app_dev else None
     background_worker = BackgroundWorker(
@@ -172,6 +187,7 @@ def create_api_app(config: Config, database: Database, processing_status_service
             ),
             "shadow_review": lambda payload: shadow_review_service.run(int(payload["review_id"])),
             "reembed_index": reembed_service.process_batch,
+            "gift_analysis": lambda payload: gift_advisor_service.run(int(payload["user_id"])),
         },
     )
 
@@ -224,6 +240,7 @@ def create_api_app(config: Config, database: Database, processing_status_service
             mood_service,
             memory_service,
             settings_service,
+            contacts=contacts,
             mini_app_dev=config.mini_app_dev,
             dev_user_id=dev_user_id,
         ),
@@ -231,6 +248,7 @@ def create_api_app(config: Config, database: Database, processing_status_service
     )
     app.include_router(
         create_admin_router(
+            contacts=contacts,
             bot_token=config.bot_token,
             admin_user_ids=config.admin_user_ids,
             profile_service=profile_service,
@@ -258,6 +276,7 @@ def create_api_app(config: Config, database: Database, processing_status_service
             shadow_review_service=shadow_review_service,
             model_decision_service=model_decision_service,
             fine_tuning_gate_service=fine_tuning_gate_service,
+            gift_advisor_service=gift_advisor_service,
             llm_model_settings=llm_model_settings,
             llm_model_provider=llm_provider,
             mini_app_dev=config.mini_app_dev,
