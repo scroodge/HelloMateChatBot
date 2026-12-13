@@ -367,6 +367,8 @@ gift_analyses = Table(
     Column("result", Text),
     Column("message_count", Integer, nullable=False, server_default="0"),
     Column("source_message_max_id", Integer, nullable=False, server_default="0"),
+    Column("signals", Text),
+    Column("signals_max_id", Integer, nullable=False, server_default="0"),
     Column("error", Text),
     Column("created_at", Text, nullable=False),
     Column("updated_at", Text, nullable=False),

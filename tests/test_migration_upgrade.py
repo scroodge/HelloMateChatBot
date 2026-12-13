@@ -573,7 +573,12 @@ def test_gift_analyses_migration_upgrade(tmp_path: Path) -> None:
             )
         )
         saved = conn.execute(
-            select(gift_analyses.c.message_count, gift_analyses.c.source_message_max_id)
+            select(
+                gift_analyses.c.message_count,
+                gift_analyses.c.source_message_max_id,
+                gift_analyses.c.signals,
+                gift_analyses.c.signals_max_id,
+            )
         ).one()
-        assert saved == (0, 0)
+        assert saved == (0, 0, None, 0)
     engine.dispose()

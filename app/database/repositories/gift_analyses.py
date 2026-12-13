@@ -17,7 +17,11 @@ if TYPE_CHECKING:
 
 
 class GiftAnalysesRepositoryImpl:
-    """One row per contact; every run replaces the previous cached result."""
+    """One row per contact; every run replaces the result but keeps the signals.
+
+    ``signals`` and ``signals_max_id`` let a later run read only the messages that
+    arrived since, instead of re-reading the whole history.
+    """
 
     def __init__(self, db: Database) -> None:
         self._db = db
@@ -64,6 +68,21 @@ class GiftAnalysesRepositoryImpl:
     def set_running(self, user_id: int) -> None:
         self._update(user_id, status="running", error=None)
 
+    def store_signals(
+        self,
+        user_id: int,
+        signals: dict[str, list[dict[str, object]]],
+        *,
+        signals_max_id: int,
+    ) -> None:
+        """Persist merged signals before synthesis so a failed run keeps its work."""
+
+        self._update(
+            user_id,
+            signals=json.dumps(signals, ensure_ascii=False),
+            signals_max_id=signals_max_id,
+        )
+
     def complete(
         self,
         user_id: int,
@@ -71,15 +90,21 @@ class GiftAnalysesRepositoryImpl:
         *,
         message_count: int,
         source_message_max_id: int,
+        signals: dict[str, list[dict[str, object]]] | None = None,
+        signals_max_id: int | None = None,
     ) -> None:
-        self._update(
-            user_id,
-            status="ready",
-            result=json.dumps(result, ensure_ascii=False),
-            message_count=message_count,
-            source_message_max_id=source_message_max_id,
-            error=None,
-        )
+        values: dict[str, Any] = {
+            "status": "ready",
+            "result": json.dumps(result, ensure_ascii=False),
+            "message_count": message_count,
+            "source_message_max_id": source_message_max_id,
+            "error": None,
+        }
+        if signals is not None:
+            values["signals"] = json.dumps(signals, ensure_ascii=False)
+        if signals_max_id is not None:
+            values["signals_max_id"] = signals_max_id
+        self._update(user_id, **values)
 
     def fail(self, user_id: int, error: str) -> None:
         self._update(user_id, status="failed", error=error)
@@ -99,12 +124,15 @@ class GiftAnalysesRepositoryImpl:
     @staticmethod
     def _from_row(row: object) -> GiftAnalysis:
         raw_result = getattr(row, "result", None)
+        raw_signals = getattr(row, "signals", None)
         return GiftAnalysis(
             user_id=int(row.user_id),
             status=str(row.status),
             result=json.loads(str(raw_result)) if raw_result else None,
             message_count=int(row.message_count),
             source_message_max_id=int(row.source_message_max_id),
+            signals=json.loads(str(raw_signals)) if raw_signals else None,
+            signals_max_id=int(getattr(row, "signals_max_id", 0) or 0),
             error=str(row.error) if row.error else None,
             created_at=datetime.fromisoformat(str(row.created_at)),
             updated_at=datetime.fromisoformat(str(row.updated_at)),

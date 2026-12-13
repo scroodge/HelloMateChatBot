@@ -623,32 +623,47 @@ class GiftAdvisorService:
             self._fail(user_id, "В сохранённой переписке нет реплик собеседника или владельца")
             return
 
-        chunks = _chunks(genuine, self.chunk_chars)
+        row = self._repository.get(user_id)
+        stored_signals = row.signals if row is not None else None
+        resume_after = int(row.signals_max_id or 0) if row is not None and stored_signals else 0
+
+        # A re-run only reads what arrived since the stored watermark.
+        pending = [m for m in genuine if int(m.id or 0) > resume_after]
+        chunks = _chunks(pending, self.chunk_chars)
         truncated = len(chunks) > self.max_chunks
         if truncated:
             chunks = chunks[-self.max_chunks :]
         analyzed = [message for chunk in chunks for message in chunk]
         logger.info(
-            "Gift analysis for contact %s reads %s messages in %s chunks (%s total)",
+            "Gift analysis for contact %s reads %s new messages in %s chunks "
+            "(%s total, watermark %s)",
             user_id,
             len(analyzed),
             len(chunks),
             len(genuine),
+            resume_after,
         )
 
-        signals, failed_chunks = await self._collect_signals(user_id, chunks)
+        fresh, failed_chunks = await self._collect_signals(user_id, chunks)
         if not work_is_current():
             return
-        if failed_chunks and failed_chunks == len(chunks):
+        if chunks and failed_chunks == len(chunks):
             self._fail(user_id, "Не удалось разобрать переписку. Попробуйте ещё раз.")
             return
 
-        messages_by_id = {int(m.id): m for m in analyzed if m.id is not None}
+        # Stored signals come first so the merge keeps the newest ones on top.
+        signals = merge_signals([stored_signals, fresh]) if stored_signals else fresh
+        watermark = max((int(m.id or 0) for m in genuine), default=0)
+        if analyzed or signals != (stored_signals or {}):
+            self._repository.store_signals(user_id, signals, signals_max_id=watermark)
+
+        recent = genuine[-self.recent_messages :]
+        messages_by_id = {int(m.id): m for m in genuine if m.id is not None}
         summary = self._memory.get_summary(user_id)
         try:
             result = await self._synthesize(
                 user_id,
-                analyzed[-self.recent_messages :],
+                recent,
                 messages_by_id,
                 signals,
                 summary.summary if summary else None,
@@ -673,13 +688,14 @@ class GiftAdvisorService:
             return
 
         result["coverage"] = {
-            "analyzed_messages": len(analyzed),
+            "analyzed_messages": len(genuine),
             "total_messages": len(genuine),
+            "new_messages": len(analyzed),
             "chunks": len(chunks),
             "failed_chunks": failed_chunks,
             "truncated": truncated,
-            "from": analyzed[0].created_at.date().isoformat(),
-            "to": analyzed[-1].created_at.date().isoformat(),
+            "from": (analyzed or genuine)[0].created_at.date().isoformat(),
+            "to": (analyzed or genuine)[-1].created_at.date().isoformat(),
         }
         max_id = max(messages_by_id, default=0)
         with contact_write() as allowed:
@@ -688,6 +704,8 @@ class GiftAdvisorService:
             self._repository.complete(
                 user_id,
                 result,
+                signals=signals,
+                signals_max_id=watermark,
                 message_count=len(genuine),
                 source_message_max_id=max_id,
             )

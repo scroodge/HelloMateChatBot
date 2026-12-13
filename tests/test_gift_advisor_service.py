@@ -468,3 +468,75 @@ def test_repairs_the_json_mistakes_local_models_make() -> None:
     )
     assert data["wishes"][0]["message_id"] == 12345
     assert data["notes"][0]["text"] == "a"
+
+
+@pytest.mark.asyncio
+async def test_second_run_only_reads_new_messages(tmp_path: Path) -> None:
+    with Database(f"sqlite:///{tmp_path / 'gift-incremental.db'}") as db:
+        memory = MemoryService(db.memory, 20)
+        first = memory.record_user_message(CONTACT_ID, "Я мечтаю о телескопе")
+        llm = FakeLLM(
+            _json_reply(int(first.id)),
+            signals=json.dumps(
+                {"wishes": [{"text": "телескоп", "message_id": int(first.id)}], "notes": []},
+                ensure_ascii=False,
+            ),
+        )
+        service = _service(db, llm)
+
+        service.start(CONTACT_ID)
+        await service.run(CONTACT_ID)
+        assert len(llm.signal_calls()) == 1
+
+        # Nothing new: no extraction at all, and the analysis is still ready.
+        service.start(CONTACT_ID)
+        await service.run(CONTACT_ID)
+        assert len(llm.signal_calls()) == 1
+
+        second = memory.record_user_message(CONTACT_ID, "Ещё хочу звёздный атлас")
+        llm.signals = json.dumps(
+            {"wishes": [{"text": "звёздный атлас", "message_id": int(second.id)}], "notes": []},
+            ensure_ascii=False,
+        )
+        service.start(CONTACT_ID)
+        await service.run(CONTACT_ID)
+
+        assert len(llm.signal_calls()) == 2
+        only_new = llm.signal_calls()[-1][0][1]["content"]
+        assert "звёздный атлас" in only_new
+        assert "телескопе" not in only_new
+
+        saved = db.gift_analyses.get(CONTACT_ID)
+        assert saved is not None
+        assert saved.status == "ready"
+        # Signals from both runs are merged and the watermark moved forward.
+        assert int(saved.signals_max_id) == int(second.id)
+        assert saved.signals is not None
+        assert {w["text"] for w in saved.signals["wishes"]} == {"телескоп", "звёздный атлас"}
+        assert saved.result["coverage"]["new_messages"] == 1
+        assert saved.result["coverage"]["total_messages"] == 2
+
+
+@pytest.mark.asyncio
+async def test_signals_survive_a_failed_synthesis(tmp_path: Path) -> None:
+    with Database(f"sqlite:///{tmp_path / 'gift-signals-kept.db'}") as db:
+        memory = MemoryService(db.memory, 20)
+        message = memory.record_user_message(CONTACT_ID, "Хочу рюкзак")
+        llm = FakeLLM(
+            "не JSON",
+            signals=json.dumps(
+                {"wishes": [{"text": "рюкзак", "message_id": int(message.id)}], "notes": []},
+                ensure_ascii=False,
+            ),
+        )
+        service = _service(db, llm)
+
+        service.start(CONTACT_ID)
+        await service.run(CONTACT_ID)
+
+        saved = db.gift_analyses.get(CONTACT_ID)
+        assert saved is not None
+        assert saved.status == "failed"
+        assert saved.signals is not None
+        assert saved.signals["wishes"][0]["text"] == "рюкзак"
+        assert int(saved.signals_max_id) == int(message.id)
