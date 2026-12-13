@@ -360,7 +360,8 @@ def test_merge_signals_deduplicates_and_keeps_order() -> None:
         ]
     )
 
-    assert [w["message_id"] for w in merged["wishes"]] == [1, 2]
+    # Newest signals win the capped list.
+    assert [w["message_id"] for w in merged["wishes"]] == [2, 1]
     assert len(merged["interests"]) == 1
     assert len(merged["constraints"]) == 1
     assert merged["notes"][0]["text"] == "любит горы"
@@ -456,3 +457,14 @@ async def test_a_cut_off_answer_is_retried_once_with_a_shorter_ask(tmp_path: Pat
         assert saved.status == "ready"
         assert len(llm.synthesis) == 2
         assert "короче" in llm.synthesis[1][-1]["content"]
+
+
+def test_repairs_the_json_mistakes_local_models_make() -> None:
+    from app.services.gift_advisor_service import _extract_object
+
+    data = _extract_object(
+        '{"wishes": [{"text": "Фонарик", "message_id": 12345"}], "notes": [{"text": "a",'
+        ' "message_id": 1,},], }'
+    )
+    assert data["wishes"][0]["message_id"] == 12345
+    assert data["notes"][0]["text"] == "a"

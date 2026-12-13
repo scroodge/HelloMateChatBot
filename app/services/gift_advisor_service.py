@@ -15,6 +15,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import re
 from typing import Any
 from uuid import uuid4
 
@@ -268,8 +269,10 @@ def merge_signals(
     def merge(key: str, limit: int, *, by_text: bool) -> list[dict[str, object]]:
         seen: set[str] = set()
         merged: list[dict[str, object]] = []
-        for part in parts:
-            for item in part.get(key, []):
+        # Newest first: chunks arrive oldest-to-newest and each chunk lists messages in order,
+        # so a capped list keeps the most relevant (recent) signals.
+        for part in reversed(parts):
+            for item in reversed(part.get(key, [])):
                 marker = str(item["text"]).casefold()
                 if by_text:
                     marker = f"{marker}:{item.get('message_id')}"
@@ -318,6 +321,34 @@ class TruncatedGiftResponse(ValueError):
     """The model hit its output limit before closing the JSON object."""
 
 
+_BARE_WORD_VALUE = re.compile(r'(:\s*)([A-Za-zА-Яа-яЁё_][A-Za-zА-Яа-яЁё0-9_ -]{0,60}?)"')
+_NUMBER_WITH_QUOTE = re.compile(r'(:\s*-?\d+(?:\.\d+)?)"')
+_TRAILING_COMMA = re.compile(r",\s*([}\]])")
+
+
+def _repair_json(text: str) -> str:
+    """Fix the small JSON mistakes local models make in long structured answers.
+
+    Seen in production: a value left unquoted with a stray closing quote
+    (``"message_id": 12345"``), and trailing commas before a bracket.
+    """
+
+    repaired = _NUMBER_WITH_QUOTE.sub(r"\1", text)
+    repaired = _BARE_WORD_VALUE.sub(r'\1"\2"', repaired)
+    repaired = _TRAILING_COMMA.sub(r"\1", repaired)
+    return repaired
+
+
+def _loads_object(text: str) -> dict[str, Any]:
+    try:
+        return json.loads(text)
+    except json.JSONDecodeError:
+        repaired = _repair_json(text)
+        if repaired == text:
+            raise
+        return json.loads(repaired)
+
+
 def _extract_object(raw: str) -> dict[str, Any]:
     text = (raw or "").strip()
     if text.startswith("```"):
@@ -331,7 +362,7 @@ def _extract_object(raw: str) -> dict[str, Any]:
         raise ValueError("no JSON object in model response")
     if end <= start:
         raise TruncatedGiftResponse("model response stopped before the JSON object closed")
-    data = json.loads(text[start : end + 1])
+    data = _loads_object(text[start : end + 1])
     if not isinstance(data, dict):
         raise ValueError("model response is not a JSON object")
     return data
