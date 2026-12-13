@@ -72,7 +72,7 @@ class OllamaProvider:
             "messages": request.messages,
             "stream": False,
             "options": {
-                "num_predict": self.max_tokens,
+                "num_predict": request.max_tokens or self.max_tokens,
                 "temperature": self.temperature,
             },
         }

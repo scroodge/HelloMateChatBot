@@ -12,6 +12,8 @@ class GenerationRequest:
     contact_user_id: int | None
     prompt_version: str
     context_policy_version: str
+    # Per-call output budget; providers fall back to their configured limit when unset.
+    max_tokens: int | None = None
 
 
 @dataclass(frozen=True, slots=True)

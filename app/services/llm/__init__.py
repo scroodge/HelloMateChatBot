@@ -167,6 +167,7 @@ class LLMService:
         contact_user_id: int | None = None,
         prompt_version: str = BASELINE_PROMPT_VERSION,
         context_policy_version: str = BASELINE_CONTEXT_POLICY_VERSION,
+        max_tokens: int | None = None,
     ) -> str:
         """Compatibility helper for text-only callers.
 
@@ -178,16 +179,31 @@ class LLMService:
 
         if self.priority_gate is None:
             return await self._complete_now(
-                messages, purpose, contact_user_id, prompt_version, context_policy_version
+                messages,
+                purpose,
+                contact_user_id,
+                prompt_version,
+                context_policy_version,
+                max_tokens,
             )
         if self.is_assistant:
             await self.priority_gate.wait_for_priority()
             return await self._complete_now(
-                messages, purpose, contact_user_id, prompt_version, context_policy_version
+                messages,
+                purpose,
+                contact_user_id,
+                prompt_version,
+                context_policy_version,
+                max_tokens,
             )
         async with self.priority_gate.contact_call():
             return await self._complete_now(
-                messages, purpose, contact_user_id, prompt_version, context_policy_version
+                messages,
+                purpose,
+                contact_user_id,
+                prompt_version,
+                context_policy_version,
+                max_tokens,
             )
 
     async def _complete_now(
@@ -197,10 +213,16 @@ class LLMService:
         contact_user_id: int | None,
         prompt_version: str,
         context_policy_version: str,
+        max_tokens: int | None = None,
     ) -> str:
         result = await self.generate(
             GenerationRequest(
-                messages, purpose, contact_user_id, prompt_version, context_policy_version
+                messages,
+                purpose,
+                contact_user_id,
+                prompt_version,
+                context_policy_version,
+                max_tokens,
             )
         )
         return result.text
@@ -214,6 +236,7 @@ async def complete_text(
     contact_user_id: int | None,
     prompt_version: str = BASELINE_PROMPT_VERSION,
     context_policy_version: str = BASELINE_CONTEXT_POLICY_VERSION,
+    max_tokens: int | None = None,
 ) -> str:
     """Call the modern metadata API while tolerating legacy injected doubles."""
     if not work_is_current():
@@ -225,6 +248,7 @@ async def complete_text(
             contact_user_id=contact_user_id,
             prompt_version=prompt_version,
             context_policy_version=context_policy_version,
+            max_tokens=max_tokens,
         )
     except TypeError as exc:
         if "unexpected keyword argument" not in str(exc):

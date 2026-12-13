@@ -36,6 +36,7 @@ async def test_complete_text_passes_explicit_registry_versions() -> None:
         contact_user_id=1,
         prompt_version=REPLY_PROMPT_VERSION,
         context_policy_version=CONTEXT_POLICY_VERSION,
+        max_tokens=None,
     )
 
 

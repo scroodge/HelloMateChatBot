@@ -63,7 +63,7 @@ class OpenAIProvider:
             "messages": request.messages,
         }
         payload["max_completion_tokens" if self._uses_completion_tokens else "max_tokens"] = (
-            self.max_tokens
+            request.max_tokens or self.max_tokens
         )
         if not self._uses_completion_tokens:
             payload["temperature"] = self.temperature

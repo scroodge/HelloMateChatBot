@@ -9,7 +9,11 @@ import pytest
 
 from app.database.db import Database
 from app.services.contact_access import ContactAccess
-from app.services.gift_advisor_service import GiftAdvisorService, parse_gift_result
+from app.services.gift_advisor_service import (
+    GIFT_MAX_OUTPUT_TOKENS,
+    GiftAdvisorService,
+    parse_gift_result,
+)
 from app.services.memory_service import MemoryService
 
 ADMIN_ID = 100000001
@@ -190,3 +194,41 @@ def test_parse_accepts_fenced_json_without_newline() -> None:
     result = parse_gift_result('```json{"summary": "Любит кофе"}```', {})
     assert result["summary"] == "Любит кофе"
     assert result["ideas"] == []
+
+
+@pytest.mark.asyncio
+async def test_analysis_allows_a_larger_output_budget_than_a_reply(tmp_path: Path) -> None:
+    with Database(f"sqlite:///{tmp_path / 'gift-budget.db'}") as db:
+        memory = MemoryService(db.memory, 20)
+        message = memory.record_user_message(CONTACT_ID, "Хочу рюкзак для походов")
+        llm = FakeLLM(_json_reply(int(message.id)))
+        service = _service(db, llm)
+
+        service.start(CONTACT_ID)
+        await service.run(CONTACT_ID)
+
+        _, kwargs = llm.calls[0]
+        assert kwargs["purpose"] == "gift"
+        assert kwargs["max_tokens"] == GIFT_MAX_OUTPUT_TOKENS
+        assert GIFT_MAX_OUTPUT_TOKENS > 512
+
+
+@pytest.mark.asyncio
+async def test_truncated_response_is_reported_as_a_length_limit(tmp_path: Path) -> None:
+    with Database(f"sqlite:///{tmp_path / 'gift-truncated.db'}") as db:
+        memory = MemoryService(db.memory, 20)
+        memory.record_user_message(CONTACT_ID, "Люблю керамику")
+        truncated = (
+            '{"summary": "Любит керамику", "wishes": [{"text": "Кружка", '
+            '"evidence": [{"message_id": 1, "quote": "керамику"'
+        )
+        service = _service(db, FakeLLM(truncated))
+
+        service.start(CONTACT_ID)
+        await service.run(CONTACT_ID)
+
+        saved = db.gift_analyses.get(CONTACT_ID)
+        assert saved is not None
+        assert saved.status == "failed"
+        assert "лимит длины" in (saved.error or "")
+        assert "формате" not in (saved.error or "")

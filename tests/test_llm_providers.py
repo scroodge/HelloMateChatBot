@@ -496,3 +496,59 @@ async def test_ollama_lists_tags_and_detects_a_missing_model(
     assert await provider.list_models() == ["a:1", "b:1"]
     assert await provider.model_exists("a:1") is True
     assert await provider.model_exists("missing:1") is False
+
+
+@pytest.mark.asyncio
+async def test_ollama_request_overrides_the_output_limit(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    provider = OllamaProvider("http://ollama", "llama3.2", 128)
+    payloads: list[dict[str, object]] = []
+
+    class MockResponse:
+        def raise_for_status(self) -> None:
+            return None
+
+        def json(self) -> dict[str, object]:
+            return {"message": {"content": "ok"}}
+
+    class MockClient:
+        async def __aenter__(self) -> MockClient:
+            return self
+
+        async def __aexit__(self, exc_type, exc, tb) -> None:
+            return None
+
+        async def post(self, url: str, json: dict[str, object]) -> MockResponse:
+            payloads.append(json)
+            return MockResponse()
+
+    monkeypatch.setattr(httpx, "AsyncClient", lambda **kwargs: MockClient())
+    messages = [{"role": "user", "content": "Hi"}]
+    await provider.generate(GenerationRequest(messages, "gift", None, "gift-v1", "v1", 1600))
+    await provider.generate(GenerationRequest(messages, "reply", None, "v1", "v1"))
+
+    assert payloads[0]["options"]["num_predict"] == 1600
+    assert payloads[1]["options"]["num_predict"] == 128
+
+
+@pytest.mark.asyncio
+async def test_service_forwards_the_per_call_output_limit() -> None:
+    from app.models.generation import GenerationResult
+    from app.services.llm import LLMService
+
+    class Recorder:
+        request: GenerationRequest | None = None
+
+        async def generate(self, request: GenerationRequest) -> GenerationResult:
+            self.request = request
+            return GenerationResult("ok", "fake", "fake", None, None, None, None, None, 0)
+
+    recorder = Recorder()
+    service = LLMService(recorder)
+
+    await service.complete([{"role": "user", "content": "Hi"}], purpose="gift", max_tokens=1600)
+
+    assert recorder.request is not None
+    assert recorder.request.max_tokens == 1600
+    assert recorder.request.purpose == "gift"
