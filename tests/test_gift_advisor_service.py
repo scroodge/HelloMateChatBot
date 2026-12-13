@@ -11,8 +11,11 @@ from app.database.db import Database
 from app.services.contact_access import ContactAccess
 from app.services.gift_advisor_service import (
     GIFT_MAX_OUTPUT_TOKENS,
+    SIGNAL_MAX_OUTPUT_TOKENS,
     GiftAdvisorService,
+    merge_signals,
     parse_gift_result,
+    parse_signals,
 )
 from app.services.memory_service import MemoryService
 
@@ -21,13 +24,28 @@ CONTACT_ID = 100000002
 
 
 class FakeLLM:
-    def __init__(self, reply: str) -> None:
+    def __init__(self, reply: str, signals: str | None = None) -> None:
         self.reply = reply
+        self.signals = signals or (
+            '{"wishes": [], "interests": [], "constraints": [], "notes": []}'
+        )
         self.calls: list[tuple[list[dict[str, str]], dict[str, object]]] = []
 
     async def complete(self, messages: list[dict[str, str]], **kwargs: object) -> str:
         self.calls.append((messages, kwargs))
+        if kwargs.get("max_tokens") == SIGNAL_MAX_OUTPUT_TOKENS:
+            return self.signals
         return self.reply
+
+    def synthesis_calls(
+        self,
+    ) -> list[tuple[list[dict[str, str]], dict[str, object]]]:
+        return [call for call in self.calls if call[1].get("max_tokens") == GIFT_MAX_OUTPUT_TOKENS]
+
+    def signal_calls(self) -> list[tuple[list[dict[str, str]], dict[str, object]]]:
+        return [
+            call for call in self.calls if call[1].get("max_tokens") == SIGNAL_MAX_OUTPUT_TOKENS
+        ]
 
 
 def _approved_contact(db: Database) -> ContactAccess:
@@ -37,13 +55,14 @@ def _approved_contact(db: Database) -> ContactAccess:
     return contacts
 
 
-def _service(db: Database, llm: object) -> GiftAdvisorService:
+def _service(db: Database, llm: object, **overrides: object) -> GiftAdvisorService:
     return GiftAdvisorService(
         repository=db.gift_analyses,
         memory_service=MemoryService(db.memory, 20),
         llm_service=llm,
         jobs=db.background_jobs,
         contacts=_approved_contact(db),
+        **overrides,
     )
 
 
@@ -97,9 +116,9 @@ async def test_analysis_uses_stored_quotes_and_ignores_bot_drafts(tmp_path: Path
         assert saved.result["ideas"][0]["evidence"][0]["quote"] == "Хочу рюкзак для походов"
         assert saved.result["wishes"][0]["evidence"][0]["quote"] == "Хочу рюкзак для походов"
 
-        prompt = llm.calls[0][0]
+        prompt = llm.synthesis_calls()[0][0]
         assert "AI draft should be ignored" not in prompt[1]["content"]
-        assert prompt[1]["content"].startswith("Переписка")
+        assert "Последние сообщения" in prompt[1]["content"]
 
 
 @pytest.mark.asyncio
@@ -207,7 +226,9 @@ async def test_analysis_allows_a_larger_output_budget_than_a_reply(tmp_path: Pat
         service.start(CONTACT_ID)
         await service.run(CONTACT_ID)
 
-        _, kwargs = llm.calls[0]
+        synthesis = llm.synthesis_calls()
+        assert len(synthesis) == 1
+        _, kwargs = synthesis[0]
         assert kwargs["purpose"] == "gift"
         assert kwargs["max_tokens"] == GIFT_MAX_OUTPUT_TOKENS
         assert GIFT_MAX_OUTPUT_TOKENS > 512
@@ -232,3 +253,132 @@ async def test_truncated_response_is_reported_as_a_length_limit(tmp_path: Path) 
         assert saved.status == "failed"
         assert "лимит длины" in (saved.error or "")
         assert "формате" not in (saved.error or "")
+
+
+@pytest.mark.asyncio
+async def test_every_chunk_of_a_long_history_is_read(tmp_path: Path) -> None:
+    with Database(f"sqlite:///{tmp_path / 'gift-chunks.db'}") as db:
+        memory = MemoryService(db.memory, 20)
+        first = memory.record_user_message(CONTACT_ID, "Я мечтаю о настоящем телескопе")
+        for index in range(40):
+            memory.record_user_message(CONTACT_ID, f"Обычная болтовня номер {index} про погоду")
+        # Small chunks force several extraction calls over one history.
+        signals = json.dumps(
+            {
+                "wishes": [{"text": "телескоп", "message_id": int(first.id)}],
+                "interests": ["астрономия"],
+                "constraints": [],
+                "notes": [],
+            },
+            ensure_ascii=False,
+        )
+        llm = FakeLLM(_json_reply(int(first.id)), signals=signals)
+        service = _service(db, llm, chunk_chars=200, recent_messages=5)
+
+        service.start(CONTACT_ID)
+        await service.run(CONTACT_ID)
+
+        saved = db.gift_analyses.get(CONTACT_ID)
+        assert saved is not None
+        assert saved.status == "ready"
+        assert len(llm.signal_calls()) > 1
+        # The oldest message still reaches the model and its citation is kept.
+        assert int(first.id) in {e["message_id"] for e in saved.result["wishes"][0]["evidence"]}
+        synthesis_prompt = llm.synthesis_calls()[0][0][1]["content"]
+        assert "Выжимка по всей переписке" in synthesis_prompt
+        assert "телескоп" in synthesis_prompt
+        coverage = saved.result["coverage"]
+        assert coverage["analyzed_messages"] == 41
+        assert coverage["total_messages"] == 41
+        assert coverage["truncated"] is False
+
+
+def test_parse_signals_drops_ids_that_are_not_stored() -> None:
+    class Message:
+        id = 7
+        content = "Хочу настольную игру"
+        authored_by = "contact"
+        role = "user"
+
+        class created_at:  # noqa: N801 - stand-in for a datetime
+            @staticmethod
+            def date() -> object:
+                class Day:
+                    @staticmethod
+                    def isoformat() -> str:
+                        return "2026-12-01"
+
+                return Day()
+
+    class Owner:
+        id = 9
+        content = "Подарю что-нибудь"
+        authored_by = "owner"
+        role = "user"
+        created_at = Message.created_at
+
+    by_id = {7: Message(), 9: Owner()}
+    raw = json.dumps(
+        {
+            "wishes": [
+                {"text": "настольная игра", "message_id": 7},
+                {"text": "телескоп", "message_id": 99},
+            ],
+            "interests": ["настолки", "настолки"],
+            "constraints": [],
+            "notes": [{"text": "скоро день рождения", "message_id": 9}],
+        },
+        ensure_ascii=False,
+    )
+
+    parsed = parse_signals(raw, by_id)
+
+    assert [w["text"] for w in parsed["wishes"]] == ["настольная игра"]
+    assert parsed["wishes"][0]["created_at"] == "2026-12-01"
+    assert [i["text"] for i in parsed["interests"]] == ["настолки"]
+    assert parsed["notes"][0]["message_id"] == 9
+
+
+def test_merge_signals_deduplicates_and_keeps_order() -> None:
+    merged = merge_signals(
+        [
+            {
+                "wishes": [{"text": "Рюкзак", "message_id": 1, "created_at": "2026-12-01"}],
+                "interests": [{"text": "походы"}],
+                "constraints": [{"text": "аллергия на орехи"}],
+                "notes": [],
+            },
+            {
+                "wishes": [
+                    {"text": "рюкзак", "message_id": 1, "created_at": "2026-12-01"},
+                    {"text": "Рюкзак", "message_id": 2, "created_at": "2026-12-05"},
+                ],
+                "interests": [{"text": "Походы"}],
+                "constraints": [],
+                "notes": [{"text": "любит горы", "message_id": 2, "created_at": "2026-12-05"}],
+            },
+        ]
+    )
+
+    assert [w["message_id"] for w in merged["wishes"]] == [1, 2]
+    assert len(merged["interests"]) == 1
+    assert len(merged["constraints"]) == 1
+    assert merged["notes"][0]["text"] == "любит горы"
+
+
+@pytest.mark.asyncio
+async def test_all_failed_chunks_report_a_failure(tmp_path: Path) -> None:
+    with Database(f"sqlite:///{tmp_path / 'gift-chunks-fail.db'}") as db:
+        memory = MemoryService(db.memory, 20)
+        memory.record_user_message(CONTACT_ID, "Люблю керамику")
+        llm = FakeLLM(_json_reply(1), signals="это не JSON")
+        service = _service(db, llm)
+
+        service.start(CONTACT_ID)
+        await service.run(CONTACT_ID)
+
+        saved = db.gift_analyses.get(CONTACT_ID)
+        assert saved is not None
+        assert saved.status == "failed"
+        assert "разобрать переписку" in (saved.error or "")
+        assert llm.synthesis_calls() == []

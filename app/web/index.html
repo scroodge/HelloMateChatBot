@@ -1445,11 +1445,21 @@ async function loadGiftAnalysis() {
 
 function giftStatusHtml(data) {
   if (data.status === 'queued') return '⏳ Анализ в очереди…';
-  if (data.status === 'running') return '✨ Анализирую переписку…';
+  if (data.status === 'running') return '✨ Читаю всю переписку… Это может занять несколько минут.';
   if (data.status === 'failed') return '⚠ ' + escHtml(data.error || 'Не удалось выполнить анализ');
   if (data.status === 'ready') {
     const when = data.updated_at ? new Date(data.updated_at).toLocaleString('ru') : '';
     const stale = data.stale ? ' · есть новые сообщения, обновите анализ' : '';
+    const coverage = data.result && data.result.coverage;
+    if (coverage && coverage.analyzed_messages) {
+      const total = coverage.total_messages || coverage.analyzed_messages;
+      const period = coverage.from && coverage.to
+        ? `, ${coverage.from} — ${coverage.to}` : '';
+      const partial = coverage.truncated || coverage.failed_chunks
+        ? ' · часть переписки не прочитана' : '';
+      return escHtml(`Прочитано ${coverage.analyzed_messages} из ${total} сообщений${period}${partial}`
+        + ` · ${when}${stale}`);
+    }
     return escHtml(`Готово: ${data.message_count || 0} сообщений · ${when}${stale}`);
   }
   if (data.status === 'disabled') return 'Помощник по подаркам не настроен.';
