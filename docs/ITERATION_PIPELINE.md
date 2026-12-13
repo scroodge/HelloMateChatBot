@@ -102,6 +102,24 @@ data, and the served Mini App contained the `Подарки` tab. Production-onl
 changes (`update.sh` edit, `docker-compose.override.yml`, `.env.bak.*`) were
 preserved.
 
+Later the same day the rollout continued with follow-up commits, each rebuilt
+and verified the same way (container `Up`, `/` 200, admin routes 401 without
+init data):
+
+| Commit | Change |
+| --- | --- |
+| `468a523` | Per-request output budget; the gift answer was cut at 512 tokens |
+| `33584be` | `DELETE /admin/users/<id>/contact` and explicit delete/remove buttons |
+| `3310695`, `c5bc13b`, `4a8b627`, `a7f76a3` | Gift analysis reads the whole history in concurrent chunks, with a larger budget, a shorter retry and a JSON repair |
+| `587d788` | Incremental re-runs; migration `e7f8a9b0c1d2` adds `signals`/`signals_max_id` |
+
+Final state after `587d788`: Alembic head `e7f8a9b0c1d2`, gift analysis stored
+signals for the six-month history (15 724 messages), a re-run with no new
+messages made zero extraction calls and finished in about 22 seconds. A deploy
+restart during a running gift job kills it mid-flight; the job is reclaimed
+after the 900-second lease and finishes on the new code, so avoid deploying
+while an owner-triggered analysis is running.
+
 ## 2026-12-07 deployment
 
 Deployed `d793de5` with the Mini App controls for selecting the Ollama chat
