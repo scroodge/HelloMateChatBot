@@ -382,3 +382,46 @@ async def test_all_failed_chunks_report_a_failure(tmp_path: Path) -> None:
         assert saved.status == "failed"
         assert "разобрать переписку" in (saved.error or "")
         assert llm.synthesis_calls() == []
+
+
+def test_wishes_only_keep_the_contact_words() -> None:
+    class Message:
+        def __init__(self, message_id: int, author: str) -> None:
+            self.id = message_id
+            self.content = "Хочу фонарик"
+            self.authored_by = author
+            self.role = "user"
+
+        class created_at:  # noqa: N801 - stand-in for a datetime
+            @staticmethod
+            def date() -> object:
+                class Day:
+                    @staticmethod
+                    def isoformat() -> str:
+                        return "2026-07-27"
+
+                return Day()
+
+    by_id = {1: Message(1, "owner"), 2: Message(2, "contact")}
+    raw = json.dumps(
+        {
+            "summary": "Тест",
+            "wishes": [
+                {"text": "фонарик", "evidence": [{"message_id": 1, "quote": "x"}]},
+                {"text": "фонарик", "evidence": [{"message_id": 2, "quote": "x"}]},
+            ],
+            "ideas": [],
+        },
+        ensure_ascii=False,
+    )
+
+    result = parse_gift_result(raw, by_id)
+    assert [w["evidence"][0]["message_id"] for w in result["wishes"]] == [2]
+
+    signals = parse_signals(
+        json.dumps(
+            {"wishes": [{"text": "фонарик", "message_id": 1}], "notes": []}, ensure_ascii=False
+        ),
+        by_id,
+    )
+    assert signals["wishes"] == []

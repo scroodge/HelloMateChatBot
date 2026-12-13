@@ -12,6 +12,7 @@ cache and is guarded by the same contact grant as the rest of the contact pillar
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 from typing import Any
@@ -46,6 +47,8 @@ GIFT_MAX_OUTPUT_TOKENS = 1_600
 # worker lease, so the budget is sized to finish well inside it.
 CHUNK_CHARS = 32_000
 MAX_CHUNKS = 40
+# Reading chunks concurrently keeps a full history inside the worker lease.
+CHUNK_CONCURRENCY = 3
 PAGE_SIZE = 1_000
 MAX_PAGES = 40
 SIGNAL_MAX_OUTPUT_TOKENS = 1_200
@@ -129,18 +132,27 @@ def _one_line(value: object, limit: int) -> str:
 
 
 def _transcript(
-    messages: list[ConversationMessage], max_chars: int
+    messages: list[ConversationMessage], max_chars: int, *, compact: bool = False
 ) -> tuple[str, list[ConversationMessage]]:
-    """Format newest messages into a bounded transcript, dropping the oldest first."""
+    """Format messages into a bounded transcript, dropping the oldest first.
+
+    ``compact`` shortens every line to ``id|date|author|text`` with one-letter author
+    marks, which cuts the prompt size by roughly a third on long histories.
+    """
 
     lines: list[tuple[str, ConversationMessage]] = []
     for message in messages:
         content = _one_line(message.content, MAX_MESSAGE_CHARS)
         if not content:
             continue
-        author = "Владелец" if message.authored_by == "owner" else "Собеседник"
+        is_owner = message.authored_by == "owner"
         date = message.created_at.date().isoformat()
-        lines.append((f"{message.id} | {date} | {author} | {content}", message))
+        if compact:
+            author = "В" if is_owner else "С"
+            lines.append((f"{message.id}|{date[5:]}|{author}|{content}", message))
+        else:
+            author = "Владелец" if is_owner else "Собеседник"
+            lines.append((f"{message.id} | {date} | {author} | {content}", message))
 
     total = 0
     kept: list[tuple[str, ConversationMessage]] = []
@@ -163,7 +175,8 @@ def _chunks(
     current: list[ConversationMessage] = []
     size = 0
     for message in messages:
-        cost = len(message.content or "") + 40
+        # Matches the compact transcript line: id|date|author|text plus a newline.
+        cost = len(message.content or "") + 16
         if current and size + cost > max_chars:
             chunks.append(current)
             current = []
@@ -191,12 +204,15 @@ def format_signals(signals: dict[str, list[dict[str, object]]]) -> str:
 
 
 def build_signal_prompt(messages: list[ConversationMessage]) -> list[dict[str, str]]:
-    transcript, _ = _transcript(messages, CHUNK_CHARS)
+    transcript, _ = _transcript(messages, CHUNK_CHARS, compact=True)
     return [
         {"role": "system", "content": SIGNAL_SYSTEM_PROMPT},
         {
             "role": "user",
-            "content": "Фрагмент переписки (id | дата | автор | текст):\n" + transcript,
+            "content": (
+                "Фрагмент переписки (id|дата|автор|текст; автор В — владелец, "
+                "С — собеседник):\n" + transcript
+            ),
         },
     ]
 
@@ -208,7 +224,7 @@ def parse_signals(
 
     data = _extract_object(raw)
 
-    def cited(value: object) -> list[dict[str, object]]:
+    def cited(value: object, *, contact_only: bool = False) -> list[dict[str, object]]:
         if not isinstance(value, list):
             return []
         result: list[dict[str, object]] = []
@@ -224,6 +240,8 @@ def parse_signals(
             message = messages_by_id.get(message_id)
             if not text or message is None or (text.casefold(), message_id) in seen:
                 continue
+            if contact_only and not is_contact_message(message):
+                continue
             seen.add((text.casefold(), message_id))
             result.append(
                 {
@@ -235,7 +253,7 @@ def parse_signals(
         return result
 
     return {
-        "wishes": cited(data.get("wishes")),
+        "wishes": cited(data.get("wishes"), contact_only=True),
         "notes": cited(data.get("notes")),
         "interests": [{"text": text} for text in _string_list(data.get("interests"))],
         "constraints": [{"text": text} for text in _string_list(data.get("constraints"))],
@@ -319,8 +337,19 @@ def _extract_object(raw: str) -> dict[str, Any]:
     return data
 
 
+def is_contact_message(message: ConversationMessage) -> bool:
+    """True for the contact's own words, including rows stored before ``authored_by``."""
+
+    if message.authored_by == "contact":
+        return True
+    return message.authored_by is None and message.role == "user"
+
+
 def _evidence(
-    value: object, messages_by_id: dict[int, ConversationMessage]
+    value: object,
+    messages_by_id: dict[int, ConversationMessage],
+    *,
+    contact_only: bool = False,
 ) -> list[dict[str, object]]:
     if not isinstance(value, list):
         return []
@@ -335,6 +364,8 @@ def _evidence(
             continue
         message = messages_by_id.get(message_id)
         if message is None or message_id in seen:
+            continue
+        if contact_only and not is_contact_message(message):
             continue
         seen.add(message_id)
         result.append(
@@ -380,7 +411,8 @@ def parse_gift_result(raw: str, messages_by_id: dict[int, ConversationMessage]) 
             if not isinstance(item, dict):
                 continue
             text = _one_line(item.get("text"), MAX_TEXT_CHARS)
-            evidence = _evidence(item.get("evidence"), messages_by_id)
+            # A wish is the contact's own words; the owner's musings are not a wish.
+            evidence = _evidence(item.get("evidence"), messages_by_id, contact_only=True)
             if not text or not evidence:
                 continue
             wishes.append({"text": text, "evidence": evidence})
@@ -436,6 +468,7 @@ class GiftAdvisorService:
         contacts: ContactAccess,
         chunk_chars: int = CHUNK_CHARS,
         max_chunks: int = MAX_CHUNKS,
+        chunk_concurrency: int = CHUNK_CONCURRENCY,
         recent_messages: int = MAX_RECENT_MESSAGES,
         recent_chars: int = MAX_RECENT_CHARS,
     ) -> None:
@@ -446,6 +479,7 @@ class GiftAdvisorService:
         self._contacts = contacts
         self.chunk_chars = chunk_chars
         self.max_chunks = max_chunks
+        self.chunk_concurrency = max(1, chunk_concurrency)
         self.recent_messages = recent_messages
         self.recent_chars = recent_chars
 
@@ -517,37 +551,38 @@ class GiftAdvisorService:
     ) -> tuple[dict[str, list[dict[str, object]]], int]:
         """Read every chunk once and merge what it found; returns signals and failures."""
 
-        parts: list[dict[str, list[dict[str, object]]]] = []
-        failed = 0
-        for index, chunk in enumerate(chunks, start=1):
-            by_id = {int(m.id): m for m in chunk if m.id is not None}
-            try:
-                raw = await complete_text(
-                    self._llm,
-                    build_signal_prompt(chunk),
-                    purpose=PURPOSE,
-                    contact_user_id=user_id,
-                    prompt_version=GIFT_PROMPT_VERSION,
-                    max_tokens=SIGNAL_MAX_OUTPUT_TOKENS,
-                )
-            except Exception:
-                logger.exception(
-                    "Gift signal extraction failed for contact %s chunk %s", user_id, index
-                )
-                failed += 1
-                continue
-            if not work_is_current():
-                return {}, failed
-            try:
-                parts.append(parse_signals(raw, by_id))
-            except (ValueError, json.JSONDecodeError):
-                logger.warning(
-                    "Gift signal extraction returned unusable output for contact %s chunk %s",
-                    user_id,
-                    index,
-                )
-                failed += 1
-        return merge_signals(parts), failed
+        semaphore = asyncio.Semaphore(self.chunk_concurrency)
+
+        async def extract(
+            chunk: list[ConversationMessage],
+        ) -> dict[str, list[dict[str, object]]] | None:
+            async with semaphore:
+                by_id = {int(m.id): m for m in chunk if m.id is not None}
+                try:
+                    raw = await complete_text(
+                        self._llm,
+                        build_signal_prompt(chunk),
+                        purpose=PURPOSE,
+                        contact_user_id=user_id,
+                        prompt_version=GIFT_PROMPT_VERSION,
+                        max_tokens=SIGNAL_MAX_OUTPUT_TOKENS,
+                    )
+                except Exception:
+                    logger.exception("Gift signal extraction failed for contact %s", user_id)
+                    return None
+                try:
+                    return parse_signals(raw, by_id)
+                except (ValueError, json.JSONDecodeError):
+                    logger.warning(
+                        "Gift signal extraction returned unusable output for contact %s", user_id
+                    )
+                    return None
+
+        results = await asyncio.gather(*(extract(chunk) for chunk in chunks))
+        if not work_is_current():
+            return {}, 0
+        parts = [result for result in results if result is not None]
+        return merge_signals(parts), len(results) - len(parts)
 
     async def _analyze(self, user_id: int) -> None:
         self._repository.set_running(user_id)
