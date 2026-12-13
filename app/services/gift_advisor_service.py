@@ -40,7 +40,7 @@ MAX_EVIDENCE = 2
 CONFIDENCE_LEVELS = ("high", "medium", "low")
 ACTIVE_STATUSES = ("queued", "running")
 # The structured answer is larger than a chat reply; the 512-token reply budget truncates it.
-GIFT_MAX_OUTPUT_TOKENS = 1_600
+GIFT_MAX_OUTPUT_TOKENS = 2_600
 
 # A whole history rarely fits in one prompt, so it is read in chunks and merged.
 # 51 chunks of 24k characters took ~9 minutes on the local 9B model, close to the
@@ -52,10 +52,10 @@ CHUNK_CONCURRENCY = 3
 PAGE_SIZE = 1_000
 MAX_PAGES = 40
 SIGNAL_MAX_OUTPUT_TOKENS = 1_200
-MAX_SIGNAL_WISHES = 25
-MAX_SIGNAL_INTERESTS = 30
-MAX_SIGNAL_CONSTRAINTS = 25
-MAX_SIGNAL_NOTES = 40
+MAX_SIGNAL_WISHES = 12
+MAX_SIGNAL_INTERESTS = 12
+MAX_SIGNAL_CONSTRAINTS = 10
+MAX_SIGNAL_NOTES = 16
 MAX_RECENT_MESSAGES = 120
 MAX_RECENT_CHARS = 9_000
 
@@ -612,36 +612,16 @@ class GiftAdvisorService:
             self._fail(user_id, "Не удалось разобрать переписку. Попробуйте ещё раз.")
             return
 
-        summary = self._memory.get_summary(user_id)
-        prompt = build_gift_prompt(
-            analyzed[-self.recent_messages :],
-            signals=signals,
-            summary=summary.summary if summary else None,
-            max_chars=self.recent_chars,
-        )
-        try:
-            raw = await complete_text(
-                self._llm,
-                prompt,
-                purpose=PURPOSE,
-                contact_user_id=user_id,
-                prompt_version=GIFT_PROMPT_VERSION,
-                max_tokens=GIFT_MAX_OUTPUT_TOKENS,
-            )
-        except Exception:
-            logger.exception("Gift analysis LLM call failed for contact %s", user_id)
-            self._fail(user_id, "Не удалось получить ответ модели. Попробуйте ещё раз.")
-            return
-
-        if not work_is_current():
-            return
-        if not raw.strip():
-            self._fail(user_id, "Модель не вернула ответ. Попробуйте ещё раз.")
-            return
-
         messages_by_id = {int(m.id): m for m in analyzed if m.id is not None}
+        summary = self._memory.get_summary(user_id)
         try:
-            result = parse_gift_result(raw, messages_by_id)
+            result = await self._synthesize(
+                user_id,
+                analyzed[-self.recent_messages :],
+                messages_by_id,
+                signals,
+                summary.summary if summary else None,
+            )
         except TruncatedGiftResponse:
             logger.warning("Gift analysis response was truncated for contact %s", user_id)
             self._fail(
@@ -652,6 +632,13 @@ class GiftAdvisorService:
             return
         except (ValueError, json.JSONDecodeError):
             self._fail(user_id, "Модель вернула ответ в неожиданном формате. Попробуйте ещё раз.")
+            return
+        except Exception:
+            logger.exception("Gift analysis LLM call failed for contact %s", user_id)
+            self._fail(user_id, "Не удалось получить ответ модели. Попробуйте ещё раз.")
+            return
+
+        if not work_is_current():
             return
 
         result["coverage"] = {
@@ -673,6 +660,52 @@ class GiftAdvisorService:
                 message_count=len(genuine),
                 source_message_max_id=max_id,
             )
+
+    async def _synthesize(
+        self,
+        user_id: int,
+        recent: list[ConversationMessage],
+        messages_by_id: dict[int, ConversationMessage],
+        signals: dict[str, list[dict[str, object]]],
+        summary: str | None,
+    ) -> dict[str, Any]:
+        """Ask for the gift answer, retrying once with a smaller ask if it was cut off."""
+
+        prompt = build_gift_prompt(
+            recent, signals=signals, summary=summary, max_chars=self.recent_chars
+        )
+
+        async def ask(current: list[dict[str, str]]) -> str:
+            raw = await complete_text(
+                self._llm,
+                current,
+                purpose=PURPOSE,
+                contact_user_id=user_id,
+                prompt_version=GIFT_PROMPT_VERSION,
+                max_tokens=GIFT_MAX_OUTPUT_TOKENS,
+            )
+            if not work_is_current():
+                return ""
+            if not raw.strip():
+                raise ValueError("empty response")
+            return raw
+
+        raw = await ask(prompt)
+        try:
+            return parse_gift_result(raw, messages_by_id)
+        except TruncatedGiftResponse:
+            logger.warning("Gift answer did not fit the budget; asking for a shorter one")
+            shorter = [
+                *prompt,
+                {
+                    "role": "user",
+                    "content": (
+                        "Ответ не поместился в лимит. Верни тот же JSON, но короче: "
+                        "не больше 4 идей, 3 пожеланий, короткие строки без пояснений."
+                    ),
+                },
+            ]
+            return parse_gift_result(await ask(shorter), messages_by_id)
 
     def _fail(self, user_id: int, error: str) -> None:
         with contact_write() as allowed:

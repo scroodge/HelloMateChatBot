@@ -425,3 +425,34 @@ def test_wishes_only_keep_the_contact_words() -> None:
         by_id,
     )
     assert signals["wishes"] == []
+
+
+@pytest.mark.asyncio
+async def test_a_cut_off_answer_is_retried_once_with_a_shorter_ask(tmp_path: Path) -> None:
+    with Database(f"sqlite:///{tmp_path / 'gift-retry.db'}") as db:
+        memory = MemoryService(db.memory, 20)
+        message = memory.record_user_message(CONTACT_ID, "Хочу рюкзак для походов")
+
+        class RetryLLM:
+            def __init__(self) -> None:
+                self.synthesis: list[list[dict[str, str]]] = []
+
+            async def complete(self, messages: list[dict[str, str]], **kwargs: object) -> str:
+                if kwargs.get("max_tokens") == SIGNAL_MAX_OUTPUT_TOKENS:
+                    return '{"wishes": [], "interests": [], "constraints": [], "notes": []}'
+                self.synthesis.append(messages)
+                if len(self.synthesis) == 1:
+                    return '{"summary": "обрыв", "ideas": [{"title": "рюкзак"'
+                return _json_reply(int(message.id))
+
+        llm = RetryLLM()
+        service = _service(db, llm)
+
+        service.start(CONTACT_ID)
+        await service.run(CONTACT_ID)
+
+        saved = db.gift_analyses.get(CONTACT_ID)
+        assert saved is not None
+        assert saved.status == "ready"
+        assert len(llm.synthesis) == 2
+        assert "короче" in llm.synthesis[1][-1]["content"]
