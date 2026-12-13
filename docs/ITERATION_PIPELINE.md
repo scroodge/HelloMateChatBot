@@ -84,6 +84,24 @@ memory_save(
 )
 ```
 
+## 2026-12-13 deployment
+
+Deployed `d30e5ee` with the contact plan work: explicit contact approval, the
+durable draft pipeline, and the Mini App gift advisor. All 1 463 tests passed
+locally, the offline Eval Lab gate reported 50/50, and the assistant eval
+passed. Production started from `16dbf43cff97`, so migrations
+`2ab6e7dc9f01` (contact access) and `b7c1d2e3f4a5` (gift analyses) ran on
+startup; the database reached head with 38 379 conversation messages intact.
+The production database was backed up to
+`data/hellomate.db.bak.20261213_105241` before the rebuild.
+
+After the rebuild the container reported zero restarts, the bot and API
+started cleanly, `/` returned HTTP 200, `/api/admin/suggestions` and
+`/api/admin/users/<id>/gift-ideas` returned HTTP 401 without Telegram init
+data, and the served Mini App contained the `Подарки` tab. Production-only
+changes (`update.sh` edit, `docker-compose.override.yml`, `.env.bak.*`) were
+preserved.
+
 ## 2026-12-07 deployment
 
 Deployed `d793de5` with the Mini App controls for selecting the Ollama chat
