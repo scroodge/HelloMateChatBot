@@ -84,6 +84,18 @@ memory_save(
 )
 ```
 
+## 2026-12-14 deployment
+
+Deployed `e1c910b` with HM-CHAT-03 (memory freshness). The full suite passed
+locally (1 490 tests) and the offline Eval Lab gate stayed green. No background
+job was running before the rebuild this time, so nothing was interrupted.
+Migration `f1e2d3c4b5a6` created `memory_refresh_state` on startup; the
+database reached head with 38 836 conversation messages intact, and the
+existing summaries and their dates were untouched. After the rebuild the
+container was `Up`, `/` returned HTTP 200, `/api/admin/users/<id>` returned
+HTTP 401 without init data, and the served Mini App contained the
+`memory-health` element.
+
 ## 2026-12-13 deployment
 
 Deployed `d30e5ee` with the contact plan work: explicit contact approval, the
