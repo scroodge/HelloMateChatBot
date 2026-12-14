@@ -39,6 +39,7 @@ CONTACT_DATA_TABLES = (
     s.user_settings,
     s.user_profiles,
     s.gift_analyses,
+    s.memory_refresh_state,
     s.conversation_messages,
 )
 

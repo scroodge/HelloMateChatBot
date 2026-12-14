@@ -684,6 +684,7 @@
         </button>
       </div>
       <div id="memory-rebuild-status" class="persona-source" style="margin-top:6px"></div>
+      <div id="memory-health" class="persona-source" style="margin-top:6px"></div>
     </div>
     <!-- learned style -->
     <div class="card" id="style-card" style="display:none">
@@ -1405,6 +1406,7 @@ async function openContact(userId) {
 
     // known facts
     renderFacts(u.facts || {});
+    renderMemoryHealth(u.memory);
 
     // few-shot examples
     renderExamples(u.examples || []);
@@ -1988,6 +1990,29 @@ async function clearAllFacts() {
   }
 }
 
+function renderMemoryHealth(m) {
+  const el = document.getElementById('memory-health');
+  if (!el) return;
+  el.style.color = '';
+  if (!m) { el.textContent = ''; return; }
+  const parts = [];
+  if (m.last_success_at) {
+    parts.push(`Последнее успешное обновление: ${formatActivityTime(m.last_success_at)}`);
+  } else {
+    parts.push('Память ещё не собиралась');
+  }
+  if (m.status === 'failed') {
+    parts.push(`последняя попытка не удалась${m.last_attempt_at ? ' ' + formatActivityTime(m.last_attempt_at) : ''}`);
+    el.style.color = 'var(--tg-theme-destructive-text-color, #d9534f)';
+  } else if (m.stale) {
+    const pending = Math.max(m.pending_summary_messages || 0, m.pending_fact_messages || 0);
+    parts.push(pending ? `устарело, ждёт разбора: ${pending} сообщ.` : 'устарело');
+  } else {
+    parts.push('актуально');
+  }
+  el.textContent = parts.join(' · ');
+}
+
 async function rebuildMemory(btn, part) {
   if (!currentUserId) return;
   const labels = { facts:'Факты', summary:'Резюме', all:'Резюме и факты' };
@@ -2008,6 +2033,7 @@ async function rebuildMemory(btn, part) {
           statusEl.textContent = `Выполняется: ${stageLabel}…`;
           continue;
         }
+        if (result.memory) renderMemoryHealth(result.memory);
         if (result.status === 'failed') throw new Error(result.detail || 'Пересборка не удалась');
         if (result.status === 'completed') {
           if (currentUserId === rebuildUserId && result.facts) renderFacts(result.facts);

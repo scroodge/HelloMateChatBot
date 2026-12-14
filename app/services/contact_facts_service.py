@@ -289,6 +289,7 @@ class ContactFactsService:
         categories_service=None,
         embedding_service: EmbeddingService | None = None,
         on_protected: Callable[[int, str, str, str], object] | None = None,
+        health=None,
     ) -> None:
         self.repository = repository
         self.memory_service = memory_service
@@ -303,6 +304,9 @@ class ContactFactsService:
         # proposal). Never awaited: kept sync and best-effort, wrapped in try/except at the
         # call site, so a callback failure can never break fact extraction itself.
         self.on_protected = on_protected
+        # Shared record of the last successful memory refresh and the retry
+        # schedule after a provider failure (see MemoryHealthService).
+        self.health = health
         self._in_progress: set[int] = set()
         self._tasks: set[asyncio.Task[None]] = set()
 
@@ -603,6 +607,9 @@ class ContactFactsService:
         ):
             return
 
+        if self.health is not None and not self.health.can_attempt(user_id):
+            return
+
         total = self.memory_service.count_messages(user_id)
         meta = self.repository.get_meta(user_id)
         last_count = meta.last_message_count if meta else 0
@@ -613,7 +620,11 @@ class ContactFactsService:
         self._in_progress.add(user_id)
         try:
             await self._do_extract(user_id, total)
-        except Exception:
+            if self.health is not None:
+                self.health.record_success(user_id)
+        except Exception as exc:
+            if self.health is not None:
+                self.health.record_failure(user_id, str(exc) or exc.__class__.__name__)
             logger.exception("Failed to extract facts for contact %s", user_id)
         finally:
             self._in_progress.discard(user_id)
@@ -689,7 +700,11 @@ class ContactFactsService:
         )
 
     async def rebuild(self, user_id: int) -> dict[str, str]:
-        """Re-extract facts from the full history in chronological batches."""
+        """Re-extract facts from the full history in chronological batches.
+
+        The batches are collected first and written afterwards, so a provider
+        failure leaves the previous facts (and their dates) untouched.
+        """
 
         if not self.enabled:
             return {}
@@ -698,10 +713,6 @@ class ContactFactsService:
 
         self._in_progress.add(user_id)
         try:
-            with contact_write() as allowed:
-                if not allowed:
-                    return {}
-                self.clear_facts(user_id)
             total = self.memory_service.count_messages(user_id)
             language = self.settings_service.get_language(user_id)
             extra_categories = (
@@ -715,6 +726,11 @@ class ContactFactsService:
             allowed_keys = self._allowed_keys()
             multi_keys = set(self._multi_keys())
 
+            existing_rows = self.repository.get_facts(user_id)
+            existing_keys = {fact.key for fact in existing_rows}
+            # Owner-confirmed facts are never dropped by a model pass.
+            protected_keys = {fact.key for fact in existing_rows if fact.owner_confirmed}
+            staged: dict[str, tuple[str, int | None]] = {}
             offset = 0
             while offset < total:
                 if not work_is_current():
@@ -726,7 +742,7 @@ class ContactFactsService:
                     break
                 prompt = _build_extraction_messages(
                     [{"role": m.role, "content": m.content} for m in messages],
-                    self.facts_as_dict(user_id),
+                    {key: value for key, (value, _) in staged.items()},
                     language,
                     extra_keys=extra_categories,
                     multi_keys=multi_keys,
@@ -740,20 +756,38 @@ class ContactFactsService:
                     return {}
                 source_message_id = self._latest_contact_message_id(messages)
                 for key, value in _parse_facts_json(raw, allowed_keys).items():
-                    await self.set_fact(
-                        user_id,
-                        key,
-                        value,
-                        source_message_id=source_message_id,
-                        confidence=0.6,
-                        owner_confirmed=False,
-                    )
+                    staged[key] = (value, source_message_id)
                 offset += len(messages)
+
+            if not staged:
+                # An empty answer is not a reason to erase what is already known.
+                if self.health is not None:
+                    self.health.record_failure(user_id, "Модель не вернула фактов")
+                return self.facts_as_dict(user_id)
+
+            for key, (value, source_message_id) in staged.items():
+                await self.set_fact(
+                    user_id,
+                    key,
+                    value,
+                    source_message_id=source_message_id,
+                    confidence=0.6,
+                    owner_confirmed=False,
+                )
+            # Keys the model no longer mentions are dropped only after the new
+            # ones are safely stored, so a failure midway never empties memory.
+            for key in existing_keys - set(staged) - protected_keys:
+                with contact_write() as allowed:
+                    if not allowed:
+                        break
+                    self.delete_fact(user_id, key)
 
             with contact_write() as allowed:
                 if not allowed:
                     return {}
                 self.repository.set_meta(user_id, total)
+            if self.health is not None:
+                self.health.record_success(user_id)
             facts = self.facts_as_dict(user_id)
             logger.info(
                 "Facts rebuilt for contact %s from %d msgs: %d facts",
@@ -762,6 +796,10 @@ class ContactFactsService:
                 len(facts),
             )
             return facts
+        except Exception as exc:
+            if self.health is not None:
+                self.health.record_failure(user_id, str(exc) or exc.__class__.__name__)
+            raise
         finally:
             self._in_progress.discard(user_id)
 

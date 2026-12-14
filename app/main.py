@@ -116,6 +116,7 @@ from app.services.risk_routing_service import RiskRoutingService
 from app.services.settings_service import SettingsService
 from app.services.style_service import StyleService
 from app.services.suggestions_service import SuggestionsService
+from app.services.memory_health_service import MemoryHealthService
 from app.services.summary_service import SummaryService
 from app.services.weather_service import WeatherService
 from app.services.web_search_service import WebSearchService
@@ -226,6 +227,7 @@ def build_application(config: Config, database: Database, processing_status_serv
     risk_routing_service = RiskRoutingService(
         settings_service, enabled=config.risk_routing_canary_enabled
     )
+    memory_health_service = MemoryHealthService(database.memory_refresh)
     summary_service = SummaryService(
         memory_service=memory_service,
         llm_service=llm_service,
@@ -234,6 +236,7 @@ def build_application(config: Config, database: Database, processing_status_serv
         refresh_interval=config.summary_refresh_interval,
         max_chars=config.summary_max_chars,
         enabled=config.summary_enabled and config.ai_replies_enabled,
+        health=memory_health_service,
     )
     fact_categories_service = FactCategoriesService(database.fact_categories)
     facts_service = ContactFactsService(
@@ -245,6 +248,7 @@ def build_application(config: Config, database: Database, processing_status_serv
         enabled=config.facts_enabled and config.ai_replies_enabled,
         categories_service=fact_categories_service,
         embedding_service=embedding_service,
+        health=memory_health_service,
     )
     examples_service = ContactExamplesService(database.examples)
     learning_proposals_service = LearningProposalsService(

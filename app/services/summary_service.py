@@ -14,6 +14,7 @@ import logging
 
 from app.services.contact_access import contact_write, work_is_current
 from app.services.llm import LLMService, complete_text
+from app.services.memory_health_service import MemoryHealthService
 from app.services.memory_service import MemoryService
 from app.services.settings_service import SettingsService
 
@@ -121,6 +122,7 @@ class SummaryService:
         refresh_interval: int,
         max_chars: int,
         enabled: bool,
+        health: MemoryHealthService | None = None,
     ) -> None:
         self.memory_service = memory_service
         self.llm_service = llm_service
@@ -129,6 +131,7 @@ class SummaryService:
         self.refresh_interval = max(1, refresh_interval)
         self.max_chars = max_chars
         self.enabled = enabled
+        self.health = health
         self._in_progress: set[int] = set()
         self._tasks: set[asyncio.Task[None]] = set()
 
@@ -152,6 +155,10 @@ class SummaryService:
         """Refresh the summary if enough messages have aged out of the window."""
 
         if not work_is_current() or not self.enabled or user_id in self._in_progress:
+            return
+        # A recent failure means the provider is still down: skip quietly until
+        # the backoff window passes instead of retrying on every message.
+        if self.health is not None and not self.health.can_attempt(user_id):
             return
 
         total = self.memory_service.count_messages(user_id)
@@ -183,6 +190,8 @@ class SummaryService:
                 )
             ).strip()
             if not summary:
+                if self.health is not None:
+                    self.health.record_failure(user_id, "Модель вернула пустое резюме")
                 return
             with contact_write() as allowed:
                 if not allowed:
@@ -190,8 +199,12 @@ class SummaryService:
                 self.memory_service.set_summary(
                     user_id, _truncate_summary(summary, self.max_chars), covered_count=num_older
                 )
+            if self.health is not None:
+                self.health.record_success(user_id)
             logger.info("Summary refreshed for contact %s (covered %d msgs)", user_id, num_older)
-        except Exception:
+        except Exception as exc:
+            if self.health is not None:
+                self.health.record_failure(user_id, str(exc) or exc.__class__.__name__)
             logger.exception("Failed to refresh summary for contact %s", user_id)
         finally:
             self._in_progress.discard(user_id)
@@ -210,10 +223,6 @@ class SummaryService:
 
         self._in_progress.add(user_id)
         try:
-            with contact_write() as allowed:
-                if not allowed:
-                    return
-                self.memory_service.delete_summary(user_id)
             total = self.memory_service.count_messages(user_id)
             num_older = max(0, total - self.window_size)
             if num_older == 0:
@@ -246,12 +255,22 @@ class SummaryService:
                     raise RuntimeError("LLM returned an empty summary")
                 summary = _truncate_summary(rebuilt, self.max_chars)
                 covered += len(messages)
-                with contact_write() as allowed:
-                    if not allowed:
-                        return
-                    self.memory_service.set_summary(user_id, summary, covered_count=covered)
 
+            if summary is None:
+                return None
+            # Written once at the end: a provider failure keeps the previous
+            # summary and its date intact instead of leaving nothing behind.
+            with contact_write() as allowed:
+                if not allowed:
+                    return None
+                self.memory_service.set_summary(user_id, summary, covered_count=covered)
+            if self.health is not None:
+                self.health.record_success(user_id)
             logger.info("Summary rebuilt for contact %s (covered %d msgs)", user_id, covered)
             return summary
+        except Exception as exc:
+            if self.health is not None:
+                self.health.record_failure(user_id, str(exc) or exc.__class__.__name__)
+            raise
         finally:
             self._in_progress.discard(user_id)

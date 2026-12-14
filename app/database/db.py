@@ -35,6 +35,7 @@ from app.database.repositories.greeting import GreetingRepositoryImpl
 from app.database.repositories.greeting_rules import GreetingRulesRepositoryImpl
 from app.database.repositories.learning_proposals import LearningProposalsRepositoryImpl
 from app.database.repositories.memory import MemoryRepositoryImpl
+from app.database.repositories.memory_refresh import MemoryRefreshRepositoryImpl
 from app.database.repositories.model_decision_reports import ModelDecisionReportsRepositoryImpl
 from app.database.repositories.mood import MoodRepositoryImpl
 from app.database.repositories.owner_reply_pairs import OwnerReplyPairsRepositoryImpl
@@ -99,6 +100,7 @@ class Database:
         self.reply_decisions = ReplyDecisionsRepositoryImpl(self)
         self.moods = MoodRepositoryImpl(self)
         self.memory = MemoryRepositoryImpl(self)
+        self.memory_refresh = MemoryRefreshRepositoryImpl(self)
         self.documents = DocumentRepositoryImpl(self)
 
     def open(self) -> None:

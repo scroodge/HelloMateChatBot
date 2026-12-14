@@ -32,6 +32,7 @@ from app.services.greeting_rules_service import GreetingRulesService
 from app.services.greeting_service import GreetingService
 from app.services.learning_proposals_service import LearningProposalsService
 from app.services.llm_model_settings import LlmModelSettings, sanitize_model_name
+from app.services.memory_health_service import MemoryHealthService
 from app.services.memory_service import MemoryService
 from app.services.model_decision_service import ModelDecisionService
 from app.services.mood_service import MoodService
@@ -231,6 +232,7 @@ def create_admin_router(
     model_decision_service: ModelDecisionService | None = None,
     fine_tuning_gate_service: FineTuningGateService | None = None,
     gift_advisor_service: GiftAdvisorService | None = None,
+    memory_health_service: MemoryHealthService | None = None,
     llm_model_settings: LlmModelSettings | None = None,
     llm_model_provider: object | None = None,
     *,
@@ -689,6 +691,66 @@ def create_admin_router(
         )
         return result
 
+    def _memory_health_payload(user_id: int) -> dict[str, Any]:
+        """Freshness of the derived memory: last success, failure and backlog."""
+
+        total = memory_service.count_messages(user_id)
+        summary_row = memory_service.get_summary(user_id)
+        facts_meta = (
+            facts_service.repository.get_meta(user_id) if facts_service is not None else None
+        )
+        state = memory_health_service.state(user_id) if memory_health_service is not None else None
+
+        window = summary_service.window_size if summary_service is not None else 0
+        covered = summary_row.covered_count if summary_row is not None else 0
+        pending_summary = max(0, total - window - covered)
+        summary_stale = (
+            summary_service is not None and pending_summary >= summary_service.refresh_interval
+        )
+
+        facts_covered = facts_meta.last_message_count if facts_meta is not None else 0
+        pending_facts = max(0, total - facts_covered) if facts_service is not None else 0
+        facts_stale = facts_service is not None and pending_facts >= facts_service.refresh_interval
+
+        last_success = state.last_success_at if state is not None else None
+        if last_success is None:
+            candidates = [row.updated_at for row in (summary_row, facts_meta) if row is not None]
+            last_success = max(candidates) if candidates else None
+
+        failing = state is not None and state.last_status == "failed"
+        if failing:
+            status = "failed"
+        elif last_success is not None:
+            status = "ok"
+        else:
+            status = "unknown"
+
+        return {
+            "summary_updated_at": (
+                summary_row.updated_at.isoformat() if summary_row is not None else None
+            ),
+            "facts_updated_at": (
+                facts_meta.updated_at.isoformat() if facts_meta is not None else None
+            ),
+            "last_success_at": last_success.isoformat() if last_success is not None else None,
+            "last_attempt_at": (
+                state.last_attempt_at.isoformat()
+                if state is not None and state.last_attempt_at is not None
+                else None
+            ),
+            "status": status,
+            "error": state.last_error if failing else None,
+            "failed_attempts": state.failed_attempts if state is not None else 0,
+            "retry_after": (
+                state.retry_after.isoformat()
+                if failing and state is not None and state.retry_after is not None
+                else None
+            ),
+            "pending_summary_messages": pending_summary,
+            "pending_fact_messages": pending_facts,
+            "stale": bool(failing or summary_stale or facts_stale),
+        }
+
     @router.get("/users/{user_id}")
     async def get_user(user_id: int, caller_id: int = AdminUser) -> dict[str, Any]:
         """Return full info for a single contact."""
@@ -775,6 +837,7 @@ def create_admin_router(
             ],
             "facts": contact_facts,
             "examples": examples,
+            "memory": _memory_health_payload(user_id),
         }
 
     def _gift_payload(user_id: int) -> dict[str, Any]:
@@ -1180,6 +1243,7 @@ def create_admin_router(
                 "facts": (
                     facts_service.facts_structured(user_id) if part in {"facts", "all"} else None
                 ),
+                "memory": _memory_health_payload(user_id),
             }
         except Exception:
             if not work_is_current():
@@ -1189,6 +1253,7 @@ def create_admin_router(
                 "status": "failed",
                 "part": part,
                 "detail": "Не удалось пересобрать память",
+                "memory": _memory_health_payload(user_id),
             }
 
     @router.post("/users/{user_id}/memory/rebuild")
@@ -1220,8 +1285,15 @@ def create_admin_router(
 
     @router.get("/users/{user_id}/memory/rebuild")
     async def get_memory_rebuild_status(user_id: int, caller_id: int = AdminUser) -> dict[str, Any]:
-        """Return the latest background rebuild status for a contact."""
-        return memory_rebuild_status.get(user_id, {"status": "idle"})
+        """Return the latest background rebuild status for a contact.
+
+        A running rebuild lives in memory; when idle the answer comes from the
+        durable health row so a restart no longer hides the last failure.
+        """
+        current = memory_rebuild_status.get(user_id)
+        if current is not None:
+            return current
+        return {"status": "idle", "memory": _memory_health_payload(user_id)}
 
     # -----------------------------------------------------------------------
     # Few-shot examples (curated ideal replies)

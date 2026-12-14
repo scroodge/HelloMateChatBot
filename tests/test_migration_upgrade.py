@@ -35,6 +35,7 @@ from app.database.schema import (
     conversation_message_embeddings,
     conversation_messages,
     gift_analyses,
+    memory_refresh_state,
     metadata,
 )
 
@@ -60,7 +61,7 @@ def upgrade_from(
     engine = create_engine(url)
     metadata.create_all(engine)
     with engine.begin() as conn:
-        for name in {*added_tables, "contact_access", "gift_analyses"}:
+        for name in {*added_tables, "contact_access", "gift_analyses", "memory_refresh_state"}:
             conn.exec_driver_sql(f"DROP TABLE {name}")
         for index in drop_indexes:
             conn.exec_driver_sql(f"DROP INDEX {index}")
@@ -273,6 +274,7 @@ def test_conversation_scope_migration_backfills_from_the_sign_of_user_id(tmp_pat
         conn.exec_driver_sql("DROP TABLE assistant_directives")
         conn.exec_driver_sql("DROP TABLE assistant_task_runs")
         conn.exec_driver_sql("DROP TABLE gift_analyses")
+        conn.exec_driver_sql("DROP TABLE memory_refresh_state")
 
     contact_id, assistant_id = 555000001, -(10_000_000_000_000 + 7)
     with engine.begin() as conn:
@@ -581,4 +583,34 @@ def test_gift_analyses_migration_upgrade(tmp_path: Path) -> None:
             )
         ).one()
         assert saved == (0, 0, None, 0)
+    engine.dispose()
+
+
+def test_memory_refresh_state_migration_upgrade(tmp_path: Path) -> None:
+    url = f"sqlite:///{tmp_path / 'memory-refresh-upgrade.db'}"
+    contact = 100000002
+    when = "2026-12-13T10:00:00+00:00"
+
+    def seed(conn) -> None:
+        conn.execute(
+            insert(conversation_messages).values(
+                user_id=contact,
+                role="user",
+                content="synthetic",
+                created_at=when,
+                scope="contact",
+                authored_by="contact",
+            )
+        )
+
+    upgrade_from(url, "e7f8a9b0c1d2", ["memory_refresh_state"], seed)
+
+    engine = create_engine(url)
+    inspector = inspect(engine)
+    assert "memory_refresh_state" in inspector.get_table_names()
+    columns = {c["name"] for c in inspector.get_columns("memory_refresh_state")}
+    assert columns == {c.name for c in memory_refresh_state.columns}
+    with engine.connect() as conn:
+        assert conn.execute(select(conversation_messages.c.content)).scalar_one() == "synthetic"
+        assert conn.execute(select(memory_refresh_state)).all() == []
     engine.dispose()

@@ -696,7 +696,8 @@ async def test_rebuild_reextracts_full_history_in_batches(tmp_path, monkeypatch)
     )
     with db:
         _fill(memory, 1, 8)
-        await svc.set_fact(1, "name", "Имя неизвестно")
+        # Auto-extracted value, not an owner correction: the rebuild may replace it.
+        await svc.set_fact(1, "name", "Имя неизвестно", owner_confirmed=False)
         db.facts.set_meta(1, 8)
 
         result = await svc.rebuild(1)

@@ -30,6 +30,7 @@ from app.services.gift_advisor_service import GiftAdvisorService
 from app.services.greeting_rules_service import GreetingRulesService
 from app.services.greeting_service import GreetingService
 from app.services.learning_proposals_service import LearningProposalsService
+from app.services.memory_health_service import MemoryHealthService
 from app.services.memory_service import MemoryService
 from app.services.model_decision_service import ModelDecisionService
 from app.services.mood_service import MoodService
@@ -105,6 +106,7 @@ def create_api_app(config: Config, database: Database, processing_status_service
         contacts=contacts,
     )
     fact_categories_service = FactCategoriesService(database.fact_categories)
+    memory_health_service = MemoryHealthService(database.memory_refresh)
     facts_service = ContactFactsService(
         repository=database.facts,
         memory_service=memory_service,
@@ -114,6 +116,7 @@ def create_api_app(config: Config, database: Database, processing_status_service
         enabled=config.facts_enabled and config.ai_replies_enabled,
         categories_service=fact_categories_service,
         embedding_service=embedding_service,
+        health=memory_health_service,
     )
     summary_service = SummaryService(
         memory_service=memory_service,
@@ -123,6 +126,7 @@ def create_api_app(config: Config, database: Database, processing_status_service
         refresh_interval=config.summary_refresh_interval,
         max_chars=config.summary_max_chars,
         enabled=config.summary_enabled and config.ai_replies_enabled,
+        health=memory_health_service,
     )
     examples_service = ContactExamplesService(database.examples)
     learning_proposals_service = LearningProposalsService(
@@ -277,6 +281,7 @@ def create_api_app(config: Config, database: Database, processing_status_service
             model_decision_service=model_decision_service,
             fine_tuning_gate_service=fine_tuning_gate_service,
             gift_advisor_service=gift_advisor_service,
+            memory_health_service=memory_health_service,
             llm_model_settings=llm_model_settings,
             llm_model_provider=llm_provider,
             mini_app_dev=config.mini_app_dev,

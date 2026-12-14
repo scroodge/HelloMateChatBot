@@ -123,6 +123,22 @@ conversation_summaries = Table(
     Column("updated_at", Text, nullable=False),
 )
 
+# Durable health of the derived memory: survives restarts so the owner can see
+# when the summary and facts were last rebuilt successfully and why a refresh
+# failed. Automatic refreshes back off while this row says "failed".
+memory_refresh_state = Table(
+    "memory_refresh_state",
+    metadata,
+    Column("user_id", Integer, primary_key=True, autoincrement=False),
+    Column("last_success_at", Text),
+    Column("last_attempt_at", Text),
+    # "ok" | "failed"
+    Column("last_status", Text, nullable=False, default="ok"),
+    Column("last_error", Text),
+    Column("failed_attempts", Integer, nullable=False, default=0),
+    Column("retry_after", Text),
+)
+
 contact_style_profiles = Table(
     "contact_style_profiles",
     metadata,

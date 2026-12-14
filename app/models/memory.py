@@ -31,6 +31,19 @@ class ConversationSummary:
 
 
 @dataclass(frozen=True, slots=True)
+class MemoryRefreshState:
+    """Last known health of the derived memory for one contact."""
+
+    user_id: int
+    last_success_at: datetime | None
+    last_attempt_at: datetime | None
+    last_status: str = "ok"  # "ok" | "failed"
+    last_error: str | None = None
+    failed_attempts: int = 0
+    retry_after: datetime | None = None
+
+
+@dataclass(frozen=True, slots=True)
 class ContactStyleProfile:
     """Learned description of how the owner writes to a specific contact."""
 
