@@ -158,6 +158,7 @@ class ContactRepository:
                 s.recall_index_meta,
                 s.conversation_summaries,
                 s.contact_facts_meta,
+                s.memory_refresh_state,
                 s.conversation_messages,
             ):
                 conn.execute(delete(table).where(table.c.user_id == user_id))

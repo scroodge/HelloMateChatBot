@@ -326,3 +326,17 @@ def test_delete_contact_removes_memory_health(tmp_path: Path) -> None:
         assert client.delete(f"/api/admin/users/{CONTACT_ID}/contact").status_code == 200
 
         assert health.state(CONTACT_ID) is None
+
+
+def test_clear_history_forgets_the_memory_health(tmp_path: Path) -> None:
+    with Database(f"sqlite:///{tmp_path / 'memory-clear.db'}") as db:
+        health = _health(db)
+        client = _client(db, health)
+        MemoryService(db.memory, 20).record_user_message(CONTACT_ID, "Люблю керамику")
+        health.record_success(CONTACT_ID, now=datetime.now().astimezone())
+
+        assert client.delete(f"/api/admin/users/{CONTACT_ID}/messages").status_code == 200
+
+        # The summary is gone, so its freshness date must go too.
+        assert health.state(CONTACT_ID) is None
+        assert db.contacts.approval(CONTACT_ID) is not None
