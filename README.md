@@ -244,7 +244,7 @@ chmod +x update.sh
 | `MEMORY_WINDOW_SIZE` | `20` | Conversation memory window |
 | `LLM_PROVIDER` | `ollama` | `ollama` or `openai` |
 | `LLM_BASE_URL` | `http://localhost:11434` | LLM API base URL |
-| `LLM_MODEL` | `llama3.2` | Chat model name; the Mini App "Модель LLM" card can override it at runtime (setting `llm_model`) |
+| `LLM_MODEL` | `qwen3.5:9b-offtech-v1` | Chat model name; the Mini App "Модель LLM" card can override it at runtime (setting `llm_model`) |
 | `LLM_EMBEDDING_MODEL` | `bge-m3:latest` | Embedding model for RAG (`/remember`) and semantic recall |
 | `LLM_API_KEY` | empty | API key for cloud provider |
 | `LLM_MAX_TOKENS` | `512` | Max response tokens |

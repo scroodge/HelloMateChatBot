@@ -9,7 +9,7 @@ from unittest.mock import AsyncMock, MagicMock
 import httpx
 import pytest
 
-from app.config import Config, ConfigError, resolve_assistant_llm
+from app.config import DEFAULT_LLM_MODEL, Config, ConfigError, resolve_assistant_llm
 from app.database.db import Database
 from app.main import _close_llm_providers, build_application
 from app.services.llm.anthropic_provider import AnthropicProvider
@@ -187,6 +187,41 @@ def test_from_env_inherits_by_default(base_env) -> None:
         "ollama",
         "contact-model",
     )
+
+
+@pytest.mark.parametrize("raw_value", [None, "", "   "])
+def test_from_env_uses_default_llm_model_when_unset_or_blank(base_env, raw_value) -> None:
+    if raw_value is None:
+        base_env.delenv("LLM_MODEL", raising=False)
+    else:
+        base_env.setenv("LLM_MODEL", raw_value)
+    config = Config.from_env()
+    assert DEFAULT_LLM_MODEL == "qwen3.5:9b-offtech-v1"
+    assert config.llm_model == DEFAULT_LLM_MODEL
+    assert config.assistant_llm_model == DEFAULT_LLM_MODEL
+
+
+def test_default_llm_model_keeps_runtime_settings_override(base_env) -> None:
+    base_env.delenv("LLM_MODEL", raising=False)
+    base_env.setenv("ADMIN_USER_IDS", "100000001")
+    config = Config.from_env()
+    with Database(config.database_url) as db:
+        application = build_application(config, db)
+        llm_model_settings = application.bot_data["llm_model_settings"]
+        contact_provider = application.bot_data["reply_service"].llm_service.provider
+        assistant_provider = application.bot_data["assistant_service"].llm_service.provider
+
+        assert llm_model_settings.default_model == DEFAULT_LLM_MODEL
+        assert contact_provider.resolve_model() == DEFAULT_LLM_MODEL
+        assert assistant_provider.resolve_model() == DEFAULT_LLM_MODEL
+
+        llm_model_settings.set("qwen3.5:9b-offtech-16k")
+        assert contact_provider.resolve_model() == "qwen3.5:9b-offtech-16k"
+        assert assistant_provider.resolve_model() == "qwen3.5:9b-offtech-16k"
+
+        llm_model_settings.set("")
+        assert contact_provider.resolve_model() == DEFAULT_LLM_MODEL
+        assert assistant_provider.resolve_model() == DEFAULT_LLM_MODEL
 
 
 def test_an_unknown_global_provider_only_warns_and_keeps_meaning_ollama(base_env, caplog) -> None:

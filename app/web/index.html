@@ -962,7 +962,7 @@
       <select id="llm-model-select" onchange="saveLlmModel()"></select>
       <div class="activity-meta" id="llm-model-meta" style="margin-top:8px">Загрузка...</div>
       <div style="margin-top:10px">
-        <button class="btn btn-secondary" onclick="resetLlmModel()">Сбросить к .env</button>
+        <button class="btn btn-secondary" onclick="resetLlmModel()">Сбросить по умолчанию</button>
       </div>
     </div>
     <div class="card">
@@ -2996,7 +2996,7 @@ async function loadLlmModel() {
     }).join('');
     select.disabled = names.length === 0;
     const parts = [`сейчас: ${current}`];
-    parts.push(data.override ? 'задано в Mini App' : `по умолчанию из .env: ${data.default_model}`);
+    parts.push(data.override ? 'задано в Mini App' : `по умолчанию: ${data.default_model}`);
     if (data.exists === false) parts.push('⚠ этой модели нет на сервере');
     else if (data.exists === null) parts.push('сервер не ответил на проверку');
     meta.textContent = parts.join(' · ');
@@ -3022,7 +3022,7 @@ async function saveLlmModel() {
 async function resetLlmModel() {
   try {
     await put('/admin/llm/model', { model: '' });
-    toast('Модель сброшена к .env');
+    toast('Модель сброшена к значению по умолчанию');
   } catch(e) {
     toast('Ошибка: ' + (e && e.message ? e.message : e), false);
   }

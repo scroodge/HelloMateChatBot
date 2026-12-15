@@ -14,6 +14,7 @@ logger = logging.getLogger(__name__)
 
 GLOBAL_LLM_PROVIDERS = {"ollama", "openai"}
 ASSISTANT_LLM_PROVIDERS = {"ollama", "openai", "anthropic"}
+DEFAULT_LLM_MODEL = "qwen3.5:9b-offtech-v1"
 DEFAULT_LLM_BASE_URLS = {
     "openai": "https://api.openai.com",
     "anthropic": "https://api.anthropic.com",
@@ -247,7 +248,7 @@ class Config:
                 llm_provider,
             )
         llm_base_url = os.getenv("LLM_BASE_URL", "http://localhost:11434").strip()
-        llm_model = os.getenv("LLM_MODEL", "llama3.2").strip()
+        llm_model = os.getenv("LLM_MODEL", DEFAULT_LLM_MODEL).strip() or DEFAULT_LLM_MODEL
         llm_embedding_model = os.getenv("LLM_EMBEDDING_MODEL", "bge-m3:latest").strip()
         llm_api_key = os.getenv("LLM_API_KEY", "").strip()
         llm_max_tokens = int(os.getenv("LLM_MAX_TOKENS", "512"))
