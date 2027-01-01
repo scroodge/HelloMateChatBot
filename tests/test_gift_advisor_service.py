@@ -540,3 +540,97 @@ async def test_signals_survive_a_failed_synthesis(tmp_path: Path) -> None:
         assert saved.signals is not None
         assert saved.signals["wishes"][0]["text"] == "рюкзак"
         assert int(saved.signals_max_id) == int(message.id)
+
+
+@pytest.mark.asyncio
+async def test_partial_extraction_retries_without_new_messages(tmp_path: Path) -> None:
+    with Database(f"sqlite:///{tmp_path / 'gift-retry.db'}") as db:
+        memory = MemoryService(db.memory, 20)
+        first = memory.record_user_message(CONTACT_ID, "Хочу телескоп")
+        second = memory.record_user_message(CONTACT_ID, "Хочу атлас")
+
+        class FailsOnce(FakeLLM):
+            can_fail = True
+
+            async def complete(self, messages, **kwargs):
+                if kwargs.get("max_tokens") == SIGNAL_MAX_OUTPUT_TOKENS:
+                    is_second = "Хочу атлас" in messages[1]["content"]
+                    self.calls.append((messages, kwargs))
+                    if is_second and self.can_fail:
+                        self.can_fail = False
+                        raise RuntimeError("synthetic transient failure")
+                    item = second if is_second else first
+                    return json.dumps({"wishes": [{"text": item.content, "message_id": item.id}]})
+                return await super().complete(messages, **kwargs)
+
+        llm = FailsOnce(_json_reply(int(first.id)))
+        service = _service(db, llm, chunk_chars=30)
+        for expected_calls, successful, failed in [(2, 1, 1), (4, 2, 0), (4, 2, 0)]:
+            service.start(CONTACT_ID)
+            await service.run(CONTACT_ID)
+            saved = db.gift_analyses.get(CONTACT_ID)
+            assert saved is not None and saved.status == "ready"
+            assert len(llm.signal_calls()) == expected_calls
+            assert saved.result["coverage"]["analyzed_messages"] == successful
+            assert saved.result["coverage"]["failed_chunks"] == failed
+        assert {w["text"] for w in saved.signals["wishes"]} == {first.content, second.content}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("limit_kind", ["loader", "chunks"])
+async def test_limited_history_stays_partial_on_refresh(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, limit_kind: str
+) -> None:
+    with Database(f"sqlite:///{tmp_path / 'gift-window.db'}") as db:
+        memory = MemoryService(db.memory, 20)
+        messages = [
+            memory.record_user_message(CONTACT_ID, f"Хочу подарок номер {i}") for i in range(3)
+        ]
+        if limit_kind == "loader":
+            monkeypatch.setattr("app.services.gift_advisor_service.PAGE_SIZE", 2)
+            # One page already reaches the character budget, but fits into extraction.
+            service_opts = {"chunk_chars": 60, "max_chunks": 2}
+            expected = 2
+        else:
+            service_opts = {"chunk_chars": 30, "max_chunks": 1}
+            expected = 1
+        llm = FakeLLM(_json_reply(int(messages[-1].id)))
+        service = _service(db, llm, **service_opts)
+        calls = None
+        for _ in range(2):
+            service.start(CONTACT_ID)
+            await service.run(CONTACT_ID)
+            saved = db.gift_analyses.get(CONTACT_ID)
+            assert saved is not None and saved.status == "ready"
+            assert saved.result["coverage"]["truncated"] is True
+            assert saved.result["coverage"]["analyzed_messages"] == expected
+            if calls is None:
+                calls = len(llm.signal_calls())
+            else:
+                assert len(llm.signal_calls()) == calls
+
+        # A wider window can load old rows, but those rows were never extracted.
+        wider = _service(db, llm, chunk_chars=200, max_chunks=4)
+        wider.start(CONTACT_ID)
+        await wider.run(CONTACT_ID)
+        saved = db.gift_analyses.get(CONTACT_ID)
+        assert saved is not None
+        assert saved.result["coverage"]["total_messages"] == 3
+        assert saved.result["coverage"]["truncated"] is True
+        assert saved.result["coverage"]["analyzed_messages"] == expected
+        assert len(llm.signal_calls()) == calls
+
+
+@pytest.mark.asyncio
+async def test_legacy_cursor_is_rebuilt_once(tmp_path: Path) -> None:
+    with Database(f"sqlite:///{tmp_path / 'gift-legacy.db'}") as db:
+        memory = MemoryService(db.memory, 20)
+        latest = memory.record_user_message(CONTACT_ID, "Хочу атлас")
+        llm = FakeLLM(_json_reply(int(latest.id)))
+        service = _service(db, llm)
+        service.start(CONTACT_ID)
+        db.gift_analyses.store_signals(CONTACT_ID, {"wishes": []}, signals_max_id=int(latest.id))
+        await service.run(CONTACT_ID)
+        service.start(CONTACT_ID)
+        await service.run(CONTACT_ID)
+        assert len(llm.signal_calls()) == 1

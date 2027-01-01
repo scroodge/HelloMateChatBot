@@ -40,6 +40,7 @@ MAX_ITEMS = 12
 MAX_EVIDENCE = 2
 CONFIDENCE_LEVELS = ("high", "medium", "low")
 ACTIVE_STATUSES = ("queued", "running")
+COVERAGE_CACHE_KEY = "_coverage_v1"
 # The structured answer is larger than a chat reply; the 512-token reply budget truncates it.
 GIFT_MAX_OUTPUT_TOKENS = 2_600
 
@@ -559,13 +560,14 @@ class GiftAdvisorService:
         with grant.bind():
             await self._analyze(user_id)
 
-    def _load_history(self, user_id: int) -> tuple[list[ConversationMessage], int]:
+    def _load_history(self, user_id: int) -> tuple[list[ConversationMessage], bool]:
         """Page newest-first until the character budget or the history is exhausted."""
 
         budget = self.max_chunks * self.chunk_chars
         pages: list[list[ConversationMessage]] = []
         chars = 0
         before_id: int | None = None
+        more = False
         for _ in range(MAX_PAGES):
             page, more = self._memory.messages_before(user_id, before_id=before_id, limit=PAGE_SIZE)
             if not page:
@@ -575,12 +577,12 @@ class GiftAdvisorService:
             if not more or chars >= budget:
                 break
             before_id = int(page[0].id)
-        return [message for page in reversed(pages) for message in page], chars
+        return [message for page in reversed(pages) for message in page], more
 
     async def _collect_signals(
         self, user_id: int, chunks: list[list[ConversationMessage]]
-    ) -> tuple[dict[str, list[dict[str, object]]], int]:
-        """Read every chunk once and merge what it found; returns signals and failures."""
+    ) -> tuple[dict[str, list[dict[str, object]]], int, int]:
+        """Return merged signals, failed chunks and successfully processed messages."""
 
         semaphore = asyncio.Semaphore(self.chunk_concurrency)
 
@@ -611,13 +613,16 @@ class GiftAdvisorService:
 
         results = await asyncio.gather(*(extract(chunk) for chunk in chunks))
         if not work_is_current():
-            return {}, 0
+            return {}, 0, 0
         parts = [result for result in results if result is not None]
-        return merge_signals(parts), len(results) - len(parts)
+        processed = sum(
+            len(chunk) for chunk, result in zip(chunks, results, strict=True) if result is not None
+        )
+        return merge_signals(parts), len(results) - len(parts), processed
 
     async def _analyze(self, user_id: int) -> None:
         self._repository.set_running(user_id)
-        messages, _ = self._load_history(user_id)
+        messages, earlier_history = self._load_history(user_id)
         genuine = [m for m in messages if is_genuine_message(m) and (m.content or "").strip()]
         if not genuine:
             self._fail(user_id, "В сохранённой переписке нет реплик собеседника или владельца")
@@ -625,26 +630,38 @@ class GiftAdvisorService:
 
         row = self._repository.get(user_id)
         stored_signals = row.signals if row is not None else None
+        coverage_cache = (stored_signals or {}).get(COVERAGE_CACHE_KEY)
+        # Old cursors could already contain gaps. Rebuild them once on demand.
+        if not coverage_cache:
+            stored_signals = None
         resume_after = int(row.signals_max_id or 0) if row is not None and stored_signals else 0
+        skipped_through = int(coverage_cache[0]["skipped_through"]) if coverage_cache else 0
 
-        # A re-run only reads what arrived since the stored watermark.
+        # Retry all pending chunks after a partial failure rather than skip a gap.
         pending = [m for m in genuine if int(m.id or 0) > resume_after]
         chunks = _chunks(pending, self.chunk_chars)
-        truncated = len(chunks) > self.max_chunks
-        if truncated:
+        if earlier_history:
+            # When this window starts past the cursor, a later wider window
+            # must not mistake the omitted older rows for cached extraction.
+            before_window = int(genuine[0].id or 0) - 1
+            if before_window > resume_after:
+                skipped_through = max(skipped_through, before_window)
+        if len(chunks) > self.max_chunks:
+            skipped_through = max(skipped_through, int(chunks[-self.max_chunks - 1][-1].id or 0))
             chunks = chunks[-self.max_chunks :]
-        analyzed = [message for chunk in chunks for message in chunk]
+        truncated = earlier_history or bool(skipped_through)
+        attempted = sum(map(len, chunks))
         logger.info(
             "Gift analysis for contact %s reads %s new messages in %s chunks "
             "(%s total, watermark %s)",
             user_id,
-            len(analyzed),
+            attempted,
             len(chunks),
             len(genuine),
             resume_after,
         )
 
-        fresh, failed_chunks = await self._collect_signals(user_id, chunks)
+        fresh, failed_chunks, processed = await self._collect_signals(user_id, chunks)
         if not work_is_current():
             return
         if chunks and failed_chunks == len(chunks):
@@ -653,9 +670,10 @@ class GiftAdvisorService:
 
         # Stored signals come first so the merge keeps the newest ones on top.
         signals = merge_signals([stored_signals, fresh]) if stored_signals else fresh
-        watermark = max((int(m.id or 0) for m in genuine), default=0)
-        if analyzed or signals != (stored_signals or {}):
-            self._repository.store_signals(user_id, signals, signals_max_id=watermark)
+        if chunks and not failed_chunks:
+            watermark = int(genuine[-1].id or 0)
+            cache = {**signals, COVERAGE_CACHE_KEY: [{"skipped_through": skipped_through}]}
+            self._repository.store_signals(user_id, cache, signals_max_id=watermark)
 
         recent = genuine[-self.recent_messages :]
         messages_by_id = {int(m.id): m for m in genuine if m.id is not None}
@@ -687,15 +705,17 @@ class GiftAdvisorService:
         if not work_is_current():
             return
 
+        cached = sum(skipped_through < int(m.id or 0) <= resume_after for m in genuine)
         result["coverage"] = {
-            "analyzed_messages": len(genuine),
+            "verified": True,
+            "analyzed_messages": cached + processed,
             "total_messages": len(genuine),
-            "new_messages": len(analyzed),
+            "new_messages": processed,
             "chunks": len(chunks),
             "failed_chunks": failed_chunks,
             "truncated": truncated,
-            "from": (analyzed or genuine)[0].created_at.date().isoformat(),
-            "to": (analyzed or genuine)[-1].created_at.date().isoformat(),
+            "from": genuine[0].created_at.date().isoformat(),
+            "to": genuine[-1].created_at.date().isoformat(),
         }
         max_id = max(messages_by_id, default=0)
         with contact_write() as allowed:
@@ -704,8 +724,6 @@ class GiftAdvisorService:
             self._repository.complete(
                 user_id,
                 result,
-                signals=signals,
-                signals_max_id=watermark,
                 message_count=len(genuine),
                 source_message_max_id=max_id,
             )
