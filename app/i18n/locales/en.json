@@ -169,6 +169,7 @@
   "assistant.status.detail.schema_behind": "behind: now {current}, needs {head}. Update the app; /repair does not change the schema",
   "assistant.status.detail.schema_unknown": "could not check ({error})",
   "assistant.status.detail.llm_ok": "{provider} · {model} · answers in {ms} ms",
+  "assistant.status.detail.llm_model_missing": "{provider} · {model} · model not installed; pull it or choose an installed model",
   "assistant.status.detail.llm_fail": "{provider} · {model} · not answering ({error})",
   "assistant.status.detail.llm_circuit_open": "{provider} · {model} · temporarily off after failures",
   "assistant.status.detail.llm_no_ping": "{provider} · {model} · no health check available",
