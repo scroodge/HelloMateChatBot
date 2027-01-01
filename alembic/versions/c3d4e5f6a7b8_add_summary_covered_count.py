@@ -9,6 +9,7 @@ are already folded into the rolling summary (Phase 10).
 """
 
 import sqlalchemy as sa
+
 from alembic import op
 
 revision = "c3d4e5f6a7b8"

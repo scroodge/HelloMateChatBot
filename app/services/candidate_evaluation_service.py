@@ -1,4 +1,5 @@
 """Owner-triggered, credential-safe Eval Lab candidate runs."""
+
 from __future__ import annotations
 
 import json
@@ -185,10 +186,9 @@ class CandidateEvaluationService:
     def _provider(self, candidate: dict[str, object]) -> object:
         base_url = str(candidate["base_url"]) or self.config.llm_base_url
         if candidate["provider"] == "openai":
-            is_direct_openai_gpt5 = (
-                base_url.rstrip("/") == "https://api.openai.com"
-                and str(candidate["model"]).startswith("gpt-5")
-            )
+            is_direct_openai_gpt5 = base_url.rstrip("/") == "https://api.openai.com" and str(
+                candidate["model"]
+            ).startswith("gpt-5")
             return OpenAIProvider(
                 base_url,
                 str(candidate["model"]),

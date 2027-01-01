@@ -69,8 +69,7 @@ class ModelDecisionService:
         ]
         decisive = [review for review in resolved if review.winner != "tie"]
         candidate_wins = sum(
-            review.mapping is not None
-            and review.mapping.split("=")[0] != review.winner
+            review.mapping is not None and review.mapping.split("=")[0] != review.winner
             for review in decisive
         )
         preference = candidate_wins / len(decisive) if decisive else None
@@ -81,8 +80,7 @@ class ModelDecisionService:
         has_enough_reviews = len(resolved) >= MIN_RESOLVED_REVIEWS
         preference_passed = preference is not None and preference >= MIN_CANDIDATE_PREFERENCE
         latency_passed = (
-            isinstance(p95_latency_ms, (int, float))
-            and p95_latency_ms <= MAX_P95_LATENCY_MS
+            isinstance(p95_latency_ms, (int, float)) and p95_latency_ms <= MAX_P95_LATENCY_MS
         )
         if candidate["status"] not in {"passed", "failed"}:
             recommendation = "needs_eval"

@@ -161,9 +161,7 @@ async def test_build_messages_tracks_live_window_and_quote_as_context_blocks() -
     compiled = await service._compile_context(
         1, "New message", "en", reply_context="Quoted message"
     )
-    messages = await service._build_messages(
-        1, "New message", "en", reply_context="Quoted message"
-    )
+    messages = await service._build_messages(1, "New message", "en", reply_context="Quoted message")
 
     assert {block.kind for block in compiled.blocks} >= {"live_window", "quoted_message"}
     assert "Earlier" not in compiled.system_prompt
@@ -231,9 +229,7 @@ async def test_context_budget_drops_live_window_and_quote_before_required_policy
         enabled=True,
     )
 
-    messages = await service._build_messages(
-        1, "New message", "en", reply_context="Quoted message"
-    )
+    messages = await service._build_messages(1, "New message", "en", reply_context="Quoted message")
 
     assert [message["role"] for message in messages] == ["system", "user"]
     assert messages[-1]["content"] == "New message"
