@@ -125,8 +125,15 @@ Set in `.env`:
 ```bash
 LLM_PROVIDER=ollama
 LLM_BASE_URL=http://ollama:11434
+LLM_MODEL=llama3.2
 AI_REPLIES_ENABLED=true
 ```
+
+Set `LLM_MODEL` to the exact tag available on your server: the built-in default
+`qwen3.5:9b-offtech-v1` is a custom deployment model, not downloaded by the example above.
+For a cloud OpenAI-compatible provider, configure its URL, API key and a valid model name.
+After setup, use the owner-only `/status` or Mini App model picker to verify the configured
+Ollama model is installed; pull the missing tag or select an installed model before generating.
 
 Stop the bot:
 

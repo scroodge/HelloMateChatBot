@@ -2,7 +2,8 @@
 
 ``status`` reports whether the database, the model providers, the durable job queue, the
 ``JobQueue`` jobs and the heartbeat are healthy, plus the owner's reminder state. It only reads
-(a provider ping is a cheap GET, never a generation, and never trips a circuit breaker).
+(a provider probe uses cheap metadata requests, never generation,
+and never trips a circuit breaker).
 
 ``repair`` applies safe, idempotent fixes only: it tidies expired task leases of this owner,
 drops expired in-memory drafts and re-registers missing scheduled jobs. It never edits tasks,
@@ -203,10 +204,19 @@ class AssistantDiagnostics:
         ping = getattr(info.provider, "ping", None)
         if ping is None:
             return Check(name, "info", "llm_no_ping", params)
+
+        async def probe() -> tuple[int, bool | None]:
+            milliseconds = await ping()
+            model_exists = getattr(info.provider, "model_exists", None)
+            exists = await model_exists(params["model"]) if callable(model_exists) else None
+            return milliseconds, exists
+
         try:
-            milliseconds = await asyncio.wait_for(ping(), timeout=self.ping_timeout)
+            milliseconds, exists = await asyncio.wait_for(probe(), timeout=self.ping_timeout)
         except Exception as exc:
             return Check(name, "fail", "llm_fail", {**params, "error": describe_error(exc)})
+        if exists is False:
+            return Check(name, "fail", "llm_model_missing", params)
         return Check(name, "ok", "llm_ok", {**params, "ms": milliseconds})
 
     def _embeddings(self) -> Check:

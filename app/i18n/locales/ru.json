@@ -169,6 +169,7 @@
   "assistant.status.detail.schema_behind": "отстаёт: сейчас {current}, нужна {head}. Обновите приложение, /repair схему не меняет",
   "assistant.status.detail.schema_unknown": "не удалось проверить ({error})",
   "assistant.status.detail.llm_ok": "{provider} · {model} · отвечает за {ms} мс",
+  "assistant.status.detail.llm_model_missing": "{provider} · {model} · модель не установлена; загрузите её или выберите установленную",
   "assistant.status.detail.llm_fail": "{provider} · {model} · не отвечает ({error})",
   "assistant.status.detail.llm_circuit_open": "{provider} · {model} · временно отключена после сбоев",
   "assistant.status.detail.llm_no_ping": "{provider} · {model} · проверка не поддерживается",
