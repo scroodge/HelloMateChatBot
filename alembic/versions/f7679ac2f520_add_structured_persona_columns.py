@@ -9,6 +9,7 @@ personas without requiring the owner to write raw system prompts.
 """
 
 import sqlalchemy as sa
+
 from alembic import op
 
 revision = "f7679ac2f520"

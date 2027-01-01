@@ -24,9 +24,7 @@ def upgrade() -> None:
         sa.Column("report", sa.Text(), nullable=False),
         sa.Column("created_at", sa.Text(), nullable=False),
     )
-    op.create_index(
-        "idx_model_decision_reports_created", "model_decision_reports", ["created_at"]
-    )
+    op.create_index("idx_model_decision_reports_created", "model_decision_reports", ["created_at"])
 
 
 def downgrade() -> None:

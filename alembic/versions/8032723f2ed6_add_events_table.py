@@ -8,6 +8,7 @@ Adds the events table for usage tracking and admin stats.
 """
 
 import sqlalchemy as sa
+
 from alembic import op
 
 revision = "8032723f2ed6"

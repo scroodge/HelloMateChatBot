@@ -7,8 +7,6 @@ from dataclasses import replace
 from pathlib import Path
 from unittest.mock import MagicMock
 
-import pytest
-
 from app.models.settings import UserSettings
 from app.services.persona_service import PersonaService
 

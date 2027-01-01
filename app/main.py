@@ -101,6 +101,7 @@ from app.services.llm import LLMService
 from app.services.llm.factory import build_fallback_llm_provider, build_llm_provider
 from app.services.llm_model_settings import LlmModelSettings
 from app.services.local_model_priority import LocalModelPriorityGate
+from app.services.memory_health_service import MemoryHealthService
 from app.services.memory_service import MemoryService
 from app.services.mood_service import MoodService
 from app.services.owner_reply_pairing_service import OwnerReplyPairingService
@@ -116,7 +117,6 @@ from app.services.risk_routing_service import RiskRoutingService
 from app.services.settings_service import SettingsService
 from app.services.style_service import StyleService
 from app.services.suggestions_service import SuggestionsService
-from app.services.memory_health_service import MemoryHealthService
 from app.services.summary_service import SummaryService
 from app.services.weather_service import WeatherService
 from app.services.web_search_service import WebSearchService

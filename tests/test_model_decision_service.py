@@ -30,10 +30,17 @@ class FakeCandidates:
     def matrix(self) -> list[dict[str, object]]:
         return [
             {
-                "id": "candidate-gpt5", "name": "GPT-5 mini", "provider": "openai",
-                "model": "gpt-5-mini", "status": "passed", "pass_rate": 1.0,
-                "hard_failure_count": 0, "p95_latency_ms": 900,
-                "mean_latency_ms": 500, "input_tokens": 10, "output_tokens": 5,
+                "id": "candidate-gpt5",
+                "name": "GPT-5 mini",
+                "provider": "openai",
+                "model": "gpt-5-mini",
+                "status": "passed",
+                "pass_rate": 1.0,
+                "hard_failure_count": 0,
+                "p95_latency_ms": 900,
+                "mean_latency_ms": 500,
+                "input_tokens": 10,
+                "output_tokens": 5,
             }
         ]
 

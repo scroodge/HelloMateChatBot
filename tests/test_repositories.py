@@ -204,9 +204,7 @@ def test_memory_list_messages_before_cursor(database: Database) -> None:
     assert [m.content for m in messages] == ["m3", "m4"]
     assert has_more is True
 
-    older, older_has_more = database.memory.list_messages_before(
-        5, before_id=saved[3].id, limit=2
-    )
+    older, older_has_more = database.memory.list_messages_before(5, before_id=saved[3].id, limit=2)
     assert [m.content for m in older] == ["m1", "m2"]
     assert older_has_more is True
 

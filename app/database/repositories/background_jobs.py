@@ -188,8 +188,9 @@ class BackgroundJobsRepositoryImpl(BackgroundJobsRepository):
     def stats(self) -> dict[str, int]:
         with self._db.engine.connect() as conn:
             rows = conn.execute(
-                select(background_jobs.c.status, func.count(background_jobs.c.id))
-                .group_by(background_jobs.c.status)
+                select(background_jobs.c.status, func.count(background_jobs.c.id)).group_by(
+                    background_jobs.c.status
+                )
             ).all()
         counts = {str(status): int(count) for status, count in rows}
         return {

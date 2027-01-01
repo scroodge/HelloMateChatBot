@@ -335,9 +335,9 @@ async def setgreetschedule_command(update: Update, context: ContextTypes.DEFAULT
         await update.effective_message.reply_text(translate("invalid_user_id", language))
         return
 
-    if isinstance(greeting_rules_service, GreetingRulesService) and greeting_rules_service.has_rules(
-        user_id
-    ):
+    if isinstance(
+        greeting_rules_service, GreetingRulesService
+    ) and greeting_rules_service.has_rules(user_id):
         await update.effective_message.reply_text(translate("use_addgreeting_instead", language))
         return
 
@@ -389,7 +389,9 @@ async def listgreetings_command(update: Update, context: ContextTypes.DEFAULT_TY
 
     rules = greeting_rules_service.list_rules(user_id)
     if not rules:
-        await update.effective_message.reply_text(translate("greetings_empty", language, user_id=user_id))
+        await update.effective_message.reply_text(
+            translate("greetings_empty", language, user_id=user_id)
+        )
         return
 
     lines = [translate("greetings_title", language, user_id=user_id)]
@@ -620,12 +622,14 @@ async def userinfo_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -
         ),
     ]
 
-    if isinstance(greeting_rules_service, GreetingRulesService) and greeting_rules_service.has_rules(
-        user_id
-    ):
+    if isinstance(
+        greeting_rules_service, GreetingRulesService
+    ) and greeting_rules_service.has_rules(user_id):
         rules = greeting_rules_service.list_rules(user_id)
         lines.append(translate("userinfo_rules_count", language, count=len(rules)))
-        lines.extend(format_rule(rule, index, language) for index, rule in enumerate(rules, start=1))
+        lines.extend(
+            format_rule(rule, index, language) for index, rule in enumerate(rules, start=1)
+        )
     else:
         lines.extend(
             [

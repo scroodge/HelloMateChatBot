@@ -32,10 +32,14 @@ def test_format_schedule_daily_russian() -> None:
 
 
 def test_format_schedule_weekly_russian() -> None:
-    settings = UserSettings(user_id=1, greeting_interval="weekly", greeting_weekday=0, greeting_hour=9)
+    settings = UserSettings(
+        user_id=1, greeting_interval="weekly", greeting_weekday=0, greeting_hour=9
+    )
     assert format_schedule(settings, "ru") == "еженедельно, пн в 09:00"
 
 
 def test_format_schedule_monthly_russian() -> None:
-    settings = UserSettings(user_id=1, greeting_interval="monthly", greeting_day=14, greeting_hour=7)
+    settings = UserSettings(
+        user_id=1, greeting_interval="monthly", greeting_day=14, greeting_hour=7
+    )
     assert format_schedule(settings, "ru") == "ежемесячно, 14-го числа в 07:00"

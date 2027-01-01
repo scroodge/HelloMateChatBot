@@ -66,9 +66,7 @@ class BackgroundWorker:
                     pass
 
     async def run_once(self) -> bool:
-        job = self._repository.claim_next(
-            self._worker_id, lease_seconds=self._lease_seconds
-        )
+        job = self._repository.claim_next(self._worker_id, lease_seconds=self._lease_seconds)
         if job is None:
             return False
 
