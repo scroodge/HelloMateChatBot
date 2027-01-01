@@ -66,15 +66,12 @@ class BusinessRepositoryImpl:
 
     def get_connection_for_owner(self, owner_user_id: int) -> BusinessConnectionRecord | None:
         with self._db.engine.connect() as connection:
-            row = (
-                connection.execute(
-                    select(business_connections)
-                    .where(business_connections.c.owner_user_id == owner_user_id)
-                    .where(business_connections.c.is_enabled.is_(True))
-                    .order_by(business_connections.c.updated_at.desc())
-                )
-                .first()
-            )
+            row = connection.execute(
+                select(business_connections)
+                .where(business_connections.c.owner_user_id == owner_user_id)
+                .where(business_connections.c.is_enabled.is_(True))
+                .order_by(business_connections.c.updated_at.desc())
+            ).first()
         if row is None:
             return None
         return self._row_to_connection(row)
@@ -106,14 +103,11 @@ class BusinessRepositoryImpl:
 
     def get_chat_for_contact(self, contact_user_id: int) -> BusinessChatRecord | None:
         with self._db.engine.connect() as connection:
-            row = (
-                connection.execute(
-                    select(business_chats)
-                    .where(business_chats.c.contact_user_id == contact_user_id)
-                    .order_by(business_chats.c.updated_at.desc())
-                )
-                .first()
-            )
+            row = connection.execute(
+                select(business_chats)
+                .where(business_chats.c.contact_user_id == contact_user_id)
+                .order_by(business_chats.c.updated_at.desc())
+            ).first()
         if row is None:
             return None
         return self._row_to_chat(row)

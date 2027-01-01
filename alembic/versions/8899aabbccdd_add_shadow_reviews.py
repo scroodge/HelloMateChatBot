@@ -23,10 +23,14 @@ def upgrade() -> None:
         sa.Column("user_id", sa.Integer(), nullable=False),
         sa.Column("candidate_id", sa.Text(), nullable=False),
         sa.Column("message_text", sa.Text(), nullable=False),
-        sa.Column("reply_a", sa.Text()), sa.Column("reply_b", sa.Text()),
-        sa.Column("mapping", sa.Text()), sa.Column("status", sa.Text(), nullable=False),
-        sa.Column("winner", sa.Text()), sa.Column("error", sa.Text()),
-        sa.Column("created_at", sa.Text(), nullable=False), sa.Column("resolved_at", sa.Text()),
+        sa.Column("reply_a", sa.Text()),
+        sa.Column("reply_b", sa.Text()),
+        sa.Column("mapping", sa.Text()),
+        sa.Column("status", sa.Text(), nullable=False),
+        sa.Column("winner", sa.Text()),
+        sa.Column("error", sa.Text()),
+        sa.Column("created_at", sa.Text(), nullable=False),
+        sa.Column("resolved_at", sa.Text()),
     )
     op.create_index("idx_shadow_reviews_status_created", "shadow_reviews", ["status", "created_at"])
 

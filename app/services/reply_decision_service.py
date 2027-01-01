@@ -56,13 +56,23 @@ class ReplyDecisionService:
         memory_confidence = "high" if has_context else "unknown"
         if high_matches or requires_external_action:
             return ReplyDecision(
-                "sensitive_request", "high", memory_confidence, requires_owner_knowledge,
-                requires_external_action, "off", tuple(reasons)
+                "sensitive_request",
+                "high",
+                memory_confidence,
+                requires_owner_knowledge,
+                requires_external_action,
+                "off",
+                tuple(reasons),
             )
         if requires_owner_knowledge or is_emotional:
             return ReplyDecision(
-                "owner_context", "medium", memory_confidence, requires_owner_knowledge,
-                requires_external_action, "suggest", tuple(reasons)
+                "owner_context",
+                "medium",
+                memory_confidence,
+                requires_owner_knowledge,
+                requires_external_action,
+                "suggest",
+                tuple(reasons),
             )
         return ReplyDecision(
             "conversation", "low", memory_confidence, False, False, "auto", ("low_risk",)

@@ -13,12 +13,12 @@ from fastapi.testclient import TestClient
 
 from app.api.admin_routes import create_admin_router
 from app.database.db import Database
+from app.models.memory import ConversationSummary
 from app.services.contact_access import ContactAccess
 from app.services.contact_facts_service import ContactFactsService
 from app.services.greeting_rules_service import GreetingRulesService
 from app.services.greeting_service import GreetingService
 from app.services.memory_health_service import MemoryHealthService
-from app.models.memory import ConversationSummary
 from app.services.memory_service import MemoryService
 from app.services.mood_service import MoodService
 from app.services.persona_service import PersonaService

@@ -38,11 +38,15 @@ class ReplyDecisionsRepositoryImpl:
 
     def recent(self, *, limit: int = 50) -> list[dict[str, object]]:
         with self._db.engine.connect() as conn:
-            rows = conn.execute(
-                select(reply_decisions)
-                .order_by(reply_decisions.c.id.desc())
-                .limit(max(1, min(limit, 100)))
-            ).mappings().all()
+            rows = (
+                conn.execute(
+                    select(reply_decisions)
+                    .order_by(reply_decisions.c.id.desc())
+                    .limit(max(1, min(limit, 100)))
+                )
+                .mappings()
+                .all()
+            )
         return [
             {
                 **dict(row),

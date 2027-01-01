@@ -19,9 +19,7 @@ depends_on = None
 
 def upgrade() -> None:
     with op.batch_alter_table("contact_examples") as batch_op:
-        batch_op.add_column(
-            sa.Column("kind", sa.Text, nullable=False, server_default="positive")
-        )
+        batch_op.add_column(sa.Column("kind", sa.Text, nullable=False, server_default="positive"))
 
 
 def downgrade() -> None:

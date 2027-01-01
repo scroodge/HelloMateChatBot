@@ -18,9 +18,7 @@ class FakeSettings:
 
 
 def _decision(recommended_mode: str) -> ReplyDecision:
-    return ReplyDecision(
-        "test", "high", "unknown", False, False, recommended_mode, ("test",)
-    )
+    return ReplyDecision("test", "high", "unknown", False, False, recommended_mode, ("test",))
 
 
 def test_disabled_canary_keeps_configured_mode() -> None:

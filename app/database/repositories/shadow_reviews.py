@@ -90,9 +90,15 @@ class ShadowReviewsRepositoryImpl:
     @staticmethod
     def _from_row(row: object) -> ShadowReview:
         return ShadowReview(
-            id=int(row.id), user_id=int(row.user_id), candidate_id=row.candidate_id,
-            message_text=row.message_text, reply_a=row.reply_a, reply_b=row.reply_b,
-            mapping=row.mapping, status=row.status, winner=row.winner,
+            id=int(row.id),
+            user_id=int(row.user_id),
+            candidate_id=row.candidate_id,
+            message_text=row.message_text,
+            reply_a=row.reply_a,
+            reply_b=row.reply_b,
+            mapping=row.mapping,
+            status=row.status,
+            winner=row.winner,
             created_at=datetime.fromisoformat(row.created_at),
             resolved_at=datetime.fromisoformat(row.resolved_at) if row.resolved_at else None,
             error=row.error,

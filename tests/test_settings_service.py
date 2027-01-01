@@ -129,4 +129,3 @@ def test_set_persona_prompt_rejects_too_long_text() -> None:
         assert "at most" in str(error)
     else:
         raise AssertionError("Expected ValueError for long persona")
-
