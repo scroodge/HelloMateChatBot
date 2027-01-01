@@ -250,6 +250,32 @@ async def test_provider_failures_are_described_without_secrets(env) -> None:
 
 
 @pytest.mark.asyncio
+async def test_reachable_ollama_checks_effective_model_and_reports_missing(env) -> None:
+    provider = env.diag.providers[0].provider
+    provider.model_exists = AsyncMock(return_value=False)
+    env.diag.providers[0] = ProviderInfo(
+        "contacts", provider, "ollama", "old-tag", model_resolver=lambda: "missing-tag"
+    )
+    check = by_name(await env.diag.status(OWNER))["llm_contacts"]
+    assert (check.level, check.key) == ("fail", "llm_model_missing")
+    assert check.params["model"] == "missing-tag"
+    provider.model_exists.assert_awaited_once_with("missing-tag")
+    provider.model_exists.return_value = True
+    check = by_name(await env.diag.status(OWNER))["llm_contacts"]
+    assert check.level == "ok"
+
+
+@pytest.mark.asyncio
+async def test_model_metadata_probe_failure_is_not_missing_or_ok(env) -> None:
+    provider = env.diag.providers[0].provider
+    provider.model_exists = AsyncMock(side_effect=ConnectionError("private endpoint"))
+    check = by_name(await env.diag.status(OWNER))["llm_contacts"]
+    assert (check.level, check.key) == ("fail", "llm_fail")
+    assert check.params["error"] == "ConnectionError"
+    assert "private endpoint" not in str(check)
+
+
+@pytest.mark.asyncio
 async def test_a_slow_provider_times_out_and_the_others_still_report(env) -> None:
     async def slow():
         await asyncio.sleep(1)
